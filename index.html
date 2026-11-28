@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>工作记录表</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+
+  <!-- 登录/注册界面 -->
+  <div id="authScreen" class="auth-screen">
+    <div class="auth-card">
+      <h1>工作记录表</h1>
+      <p class="auth-sub" id="authSub">登录后使用</p>
+      <form id="authForm">
+        <label>邮箱<input type="email" id="authEmail" required autocomplete="username" /></label>
+        <label>密码<input type="password" id="authPassword" required autocomplete="current-password" minlength="6" /></label>
+        <div class="auth-actions">
+          <button type="submit" class="btn primary" id="btnAuthSubmit">登录</button>
+          <button type="button" class="btn" id="btnToggleAuth">没有账号？注册</button>
+        </div>
+        <p class="auth-msg" id="authMsg"></p>
+      </form>
+    </div>
+  </div>
+
+  <!-- 主界面（登录后显示） -->
+  <div id="appScreen" style="display:none;">
+    <header class="topbar">
+      <h1>工作记录表</h1>
+      <div class="toolbar">
+        <button id="btnAdd" class="btn primary">+ 新增工作</button>
+        <button id="btnExport" class="btn">导出 Excel</button>
+        <button id="btnManage" class="btn">管理</button>
+        <button id="btnLogout" class="btn">退出登录</button>
+      </div>
+    </header>
+
+    <section class="quick-add">
+      <input id="quickInput" type="text" placeholder="快捷录入：输入工作内容，回车即存（默认：一般/待办/未开始/第一个类型）" />
+      <button id="btnQuickSave" class="btn primary">保存</button>
+    </section>
+
+    <section class="summary-bar" id="summaryBar" style="display:none;"></section>
+    <section class="stats-bar" id="statsBar"></section>
+
+    <section class="calendar">
+      <div class="cal-month-row">
+        <span class="cal-label">月份</span>
+        <div class="cal-months" id="calMonths"></div>
+      </div>
+      <div class="cal-tip" id="calTip">当前显示：全部工作事项</div>
+    </section>
+
+    <section class="filters">
+      <input id="searchInput" type="text" placeholder="搜索工作内容/备注…" />
+      <select id="filterStatus"><option value="">全部状态</option></select>
+      <select id="filterPriority"><option value="">全部紧急程度</option></select>
+      <select id="filterCategory"><option value="">全部工作类型</option></select>
+      <select id="sortBy">
+        <option value="created_desc">按录入时间（新→旧）</option>
+        <option value="created_asc">按录入时间（旧→新）</option>
+        <option value="due_asc">按完成时限（近→远）</option>
+        <option value="priority">按紧急程度</option>
+      </select>
+    </section>
+
+    <section class="batch-bar" id="batchBar" style="display:none;">
+      <span id="batchCount">已选 0 条</span>
+      <button id="btnBatchDone" class="btn primary">批量标记完成</button>
+      <button id="btnBatchDel" class="btn danger">批量删除</button>
+      <button id="btnBatchClear" class="btn">取消选择</button>
+    </section>
+
+    <div class="table-wrap">
+      <table id="workTable">
+        <thead>
+          <tr>
+            <th style="width:36px;"><input type="checkbox" id="checkAll" /></th>
+            <th>录入时间</th>
+            <th>工作类型</th>
+            <th>工作内容</th>
+            <th>状态</th>
+            <th>紧急程度</th>
+            <th>进度</th>
+            <th>工作完成时限</th>
+            <th>备注</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody id="tableBody"></tbody>
+      </table>
+      <p id="emptyTip" class="empty-tip" style="display:none;">暂无记录，点击"新增工作"开始吧～</p>
+    </div>
+
+    <!-- 新增弹窗 -->
+    <div id="modalMask" class="modal-mask" style="display:none;">
+      <div class="modal">
+        <h2 id="modalTitle">新增工作</h2>
+        <form id="workForm">
+          <input type="hidden" id="fId" />
+          <label>工作内容 *
+            <textarea id="fTitle" rows="3" required></textarea>
+          </label>
+          <label>工作类型<select id="fCategory"></select></label>
+          <label>状态<select id="fStatus"></select></label>
+          <label>紧急程度<select id="fPriority"></select></label>
+          <label>进度<select id="fProgress"></select></label>
+          <label>工作完成时限<input type="date" id="fDue" /></label>
+          <label>备注<textarea id="fRemark" rows="3"></textarea></label>
+          <div class="modal-actions">
+            <button type="button" id="btnCancel" class="btn">取消</button>
+            <button type="submit" class="btn primary">保存</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- 管理弹窗 -->
+    <div id="manageModalMask" class="modal-mask" style="display:none;">
+      <div class="modal">
+        <h2>管理选项</h2>
+        <div class="manage-tabs" id="manageTabs">
+          <button class="mtab active" data-tab="category">工作类型</button>
+          <button class="mtab" data-tab="status">状态</button>
+          <button class="mtab" data-tab="priority">紧急程度</button>
+          <button class="mtab" data-tab="progress">进度</button>
+        </div>
+        <div id="manageList" class="cat-list"></div>
+        <div class="cat-add">
+          <input type="text" id="newItemInput" placeholder="输入新选项名称" />
+          <button id="btnAddItem" class="btn primary">添加</button>
+        </div>
+        <div class="modal-actions">
+          <button id="btnCloseManage" class="btn">关闭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
