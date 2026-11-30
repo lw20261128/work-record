@@ -3,9 +3,9 @@ const OPT_KEY = 'work_options_v1';
 const FILTER_KEY = 'work_filters_v1';
 const FILE_HANDLE_KEY = 'work_file_handle_v1';
 
+// 移除了 status 字段
 const DEFAULT_OPTIONS = {
   category: ['行政', '业务', '临时事务'],
-  status: ['待办', '进行中', '已完成'],
   priority: ['紧急', '一般', '长期'],
   progress: ['未开始', '进行中', '过半', '基本完成', '已完成'],
 };
@@ -15,7 +15,6 @@ let options = loadOptions();
 let savedFilters = loadFilters();
 let fileHandle = null;
 
-// 核心变量补齐
 let calYear = new Date().getFullYear();
 let selMonth = savedFilters.selMonth ?? null;
 let editingId = null;
@@ -26,7 +25,7 @@ let summaryFilterActive = false;
 function loadOptions() {
   try {
     const o = JSON.parse(localStorage.getItem(OPT_KEY));
-    if (o && Array.isArray(o.category) && Array.isArray(o.status) && Array.isArray(o.priority) && Array.isArray(o.progress)) return o;
+    if (o && Array.isArray(o.category) && Array.isArray(o.priority) && Array.isArray(o.progress)) return o;
     return JSON.parse(JSON.stringify(DEFAULT_OPTIONS));
   } catch { return JSON.parse(JSON.stringify(DEFAULT_OPTIONS)); }
 }
@@ -159,6 +158,10 @@ function todayStr() {
   const d = new Date();
   return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
 }
+function nowStr() {
+  const d = new Date();
+  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
 function fmt(s) { return s ? String(s).slice(0, 10) : ''; }
 function escapeHtml(s) {
   if (s == null) return '';
@@ -180,8 +183,9 @@ function dueEndTime(due) {
   if (parts.length !== 3) return null;
   return new Date(+parts[0], +parts[1] - 1, +parts[2], 23, 59, 59, 999).getTime();
 }
+// 适配去掉了 status 字段
 function dueState(r) {
-  if (!r.due || r.status === '已完成') return '';
+  if (!r.due || r.progress === '已完成') return '';
   const end = dueEndTime(r.due);
   if (end === null) return '';
   const diff = end - Date.now();
@@ -218,7 +222,7 @@ function renderCalendar() {
 function persistFilters() {
   saveFilters({
     search: document.getElementById('searchInput').value,
-    status: document.getElementById('filterStatus').value,
+    progress: document.getElementById('filterProgress').value,
     priority: document.getElementById('filterPriority').value,
     category: document.getElementById('filterCategory').value,
     sortBy: document.getElementById('sortBy').value,
@@ -227,13 +231,13 @@ function persistFilters() {
 }
 function restoreFilters() {
   if (savedFilters.search) document.getElementById('searchInput').value = savedFilters.search;
-  if (savedFilters.status) document.getElementById('filterStatus').value = savedFilters.status;
+  if (savedFilters.progress) document.getElementById('filterProgress').value = savedFilters.progress;
   if (savedFilters.priority) document.getElementById('filterPriority').value = savedFilters.priority;
   if (savedFilters.category) document.getElementById('filterCategory').value = savedFilters.category;
   if (savedFilters.sortBy) document.getElementById('sortBy').value = savedFilters.sortBy;
 }
 function fillAllFilterSelects() {
-  fillFilterSelect('filterStatus', options.status, '全部状态');
+  fillFilterSelect('filterProgress', options.progress, '全部进度');
   fillFilterSelect('filterPriority', options.priority, '全部紧急程度');
   fillFilterSelect('filterCategory', options.category, '全部工作类型');
 }
@@ -251,7 +255,7 @@ function renderStats() {
   const ym = `${now.getFullYear()}-${pad(now.getMonth()+1)}`;
   const monthRecords = records.filter(r => (r.created || '').slice(0,7) === ym);
   const newCount = monthRecords.length;
-  const doneCount = monthRecords.filter(r => r.status === '已完成').length;
+  const doneCount = monthRecords.filter(r => r.progress === '已完成').length;
   const overdueCount = records.filter(r => dueState(r) === 'overdue').length;
 
   document.getElementById('statsBar').innerHTML =
@@ -333,7 +337,7 @@ function collectSubtasksFromEditingRow(rec) {
 
 function render() {
   const kw = document.getElementById('searchInput').value.trim().toLowerCase();
-  const fStatus = document.getElementById('filterStatus').value;
+  const fProgress = document.getElementById('filterProgress').value;
   const fPriority = document.getElementById('filterPriority').value;
   const fCategory = document.getElementById('filterCategory').value;
   const sortBy = document.getElementById('sortBy').value;
@@ -348,7 +352,7 @@ function render() {
       const ds = dueState(r);
       if (ds !== 'overdue' && ds !== 'soon') return false;
     }
-    if (fStatus && r.status !== fStatus) return false;
+    if (fProgress && r.progress !== fProgress) return false;
     if (fPriority && r.priority !== fPriority) return false;
     if (fCategory && r.category !== fCategory) return false;
     if (kw) {
@@ -362,12 +366,17 @@ function render() {
   options.priority.forEach((p, i) => priOrder[p] = i);
   list.sort((a,b) => {
     switch (sortBy) {
-      case 'created_asc': return (a.created||'').localeCompare(b.created||'');
+      case 'created_asc': 
+        return (a.created||'').localeCompare(b.created||'') || (a.timestamp || 0) - (b.timestamp || 0);
       case 'due_asc':
         if (!a.due) return 1; if (!b.due) return -1;
         return a.due.localeCompare(b.due);
       case 'priority': return (priOrder[a.priority] ?? 99) - (priOrder[b.priority] ?? 99);
-      default: return (b.created||'').localeCompare(a.created||'');
+      default: 
+        // 默认按录入时间倒序，同一天则根据毫秒时间戳倒序
+        const dateComp = (b.created||'').localeCompare(a.created||'');
+        if (dateComp !== 0) return dateComp;
+        return (b.timestamp || 0) - (a.timestamp || 0);
     }
   });
 
@@ -390,7 +399,6 @@ function render() {
           <textarea class="inline-input inline-textarea" data-field="title" rows="3">${escapeHtml(r.title)}</textarea>
           ${renderSubtasksEdit(r)}
         </td>
-        <td>${buildSelect(options.status, r.status)}</td>
         <td>${buildSelect(options.priority, r.priority)}</td>
         <td>${buildSelect(options.progress, r.progress)}</td>
         <td><input class="inline-input" type="date" data-field="due" value="${r.due ? String(r.due).slice(0,10) : ''}" /></td>
@@ -406,10 +414,7 @@ function render() {
       `;
       tr.querySelectorAll('textarea.inline-textarea').forEach(autoGrow);
     } else {
-      const remark = r.remark || '';
-      const remarkHtml = remark.length > 12
-        ? `<span class="remark-short">${escapeHtml(remark.slice(0,12))}…</span><span class="remark-full">${escapeHtml(remark)}</span>`
-        : escapeHtml(remark);
+      // 备注列直接显示全部内容
       tr.innerHTML = `
         <td><input type="checkbox" class="row-check" data-id="${r.id}" ${selectedIds.has(r.id)?'checked':''} /></td>
         <td>${fmt(r.created)}</td>
@@ -418,16 +423,15 @@ function render() {
           <div>${escapeHtml(r.title)}</div>
           ${renderSubtasksView(r)}
         </td>
-        <td><span class="status">${escapeHtml(r.status)}</span></td>
         <td><span class="tag ${priorityClass(r.priority)}">${escapeHtml(r.priority)}</span></td>
         <td>${escapeHtml(r.progress)}</td>
         <td>${fmt(r.due)}</td>
-        <td class="remark-cell" data-remark-toggle="1" title="${escapeHtml(remark)}">${remarkHtml}</td>
+        <td class="remark-cell">${escapeHtml(r.remark || '')}</td>
         <td>
           <div class="row-actions">
             <button data-act="edit" data-id="${r.id}">编辑</button>
             <button data-act="copy" data-id="${r.id}">复制</button>
-            ${r.status !== '已完成' ? `<button data-act="done" data-id="${r.id}">完成</button>` : ''}
+            ${r.progress !== '已完成' ? `<button data-act="done" data-id="${r.id}">完成</button>` : ''}
             <button data-act="del" data-id="${r.id}" class="btn danger" style="border:none;">删除</button>
           </div>
         </td>
@@ -479,9 +483,9 @@ tbody.addEventListener('change', e => {
 
 document.getElementById('btnBatchDone').addEventListener('click', () => {
   if (!selectedIds.size) return;
-  if (!confirm(`将选中的 ${selectedIds.size} 条标记为已完成？`)) return;
+  if (!confirm(`将选中的 ${selectedIds.size} 条进度改为已完成？`)) return;
   records.forEach(r => {
-    if (selectedIds.has(r.id)) { r.status = '已完成'; r.progress = '已完成'; }
+    if (selectedIds.has(r.id)) { r.progress = '已完成'; }
   });
   saveData();
   selectedIds.clear();
@@ -519,13 +523,13 @@ function quickSave() {
     id: uid(),
     title: text,
     category: firstOf(options.category),
-    status: firstOf(options.status) || '待办',
     priority: options.priority.includes('一般') ? '一般' : firstOf(options.priority),
     progress: firstOf(options.progress) || '未开始',
     due: '',
     remark: '',
     subtasks: [],
     created: todayStr(),
+    timestamp: Date.now()
   });
   saveData();
   input.value = '';
@@ -533,9 +537,6 @@ function quickSave() {
 }
 
 tbody.addEventListener('click', e => {
-  const remarkCell = e.target.closest('[data-remark-toggle]');
-  if (remarkCell) { remarkCell.classList.toggle('expanded'); return; }
-
   const toggle = e.target.closest('[data-toggle]');
   if (toggle) {
     const box = document.getElementById(toggle.dataset.toggle);
@@ -587,19 +588,19 @@ tbody.addEventListener('click', e => {
   if (act === 'edit') { editingId = id; render(); }
   else if (act === 'cancel') { editingId = null; render(); }
   else if (act === 'save') saveInline(id);
-  else if (act === 'done') { rec.status = '已完成'; rec.progress = '已完成'; saveData(); render(); }
+  else if (act === 'done') { rec.progress = '已完成'; saveData(); render(); }
   else if (act === 'copy') {
     const newRec = {
       id: uid(),
       title: rec.title,
       category: rec.category,
-      status: firstOf(options.status) || '待办',
       priority: rec.priority,
       progress: firstOf(options.progress) || '未开始',
       due: '',
       remark: rec.remark || '',
       subtasks: (rec.subtasks||[]).map(s => ({ id: uid(), text: s.text, done: false })),
       created: todayStr(),
+      timestamp: Date.now()
     };
     records.push(newRec);
     saveData();
@@ -622,9 +623,8 @@ function saveInline(id) {
 
   const selects = tr.querySelectorAll('select.inline-input');
   const category = selects[0]?.value;
-  const status = selects[1]?.value;
-  const priority = selects[2]?.value;
-  const progress = selects[3]?.value;
+  const priority = selects[1]?.value;
+  const progress = selects[2]?.value;
 
   const titleEl = tr.querySelector('[data-field="title"]');
   const dueEl = tr.querySelector('[data-field="due"]');
@@ -633,7 +633,6 @@ function saveInline(id) {
 
   rec.title = titleEl.value.trim();
   rec.category = category;
-  rec.status = status;
   rec.priority = priority;
   rec.progress = progress;
   rec.due = dueEl.value;
@@ -654,7 +653,7 @@ function saveInline(id) {
   render();
 }
 
-['searchInput','filterStatus','filterPriority','filterCategory','sortBy'].forEach(id => {
+['searchInput','filterProgress','filterPriority','filterCategory','sortBy'].forEach(id => {
   document.getElementById(id).addEventListener('input', () => {
     persistFilters();
     render();
@@ -676,7 +675,6 @@ function openModal() {
   document.getElementById('modalTitle').textContent = '新增工作';
 
   fillSelect(document.getElementById('fCategory'), options.category, firstOf(options.category));
-  fillSelect(document.getElementById('fStatus'), options.status, firstOf(options.status) || '待办');
   fillSelect(document.getElementById('fPriority'), options.priority, options.priority.includes('一般') ? '一般' : firstOf(options.priority));
   fillSelect(document.getElementById('fProgress'), options.progress, firstOf(options.progress) || '未开始');
 
@@ -693,13 +691,13 @@ workForm.addEventListener('submit', e => {
   const data = {
     title: document.getElementById('fTitle').value.trim(),
     category: document.getElementById('fCategory').value,
-    status: document.getElementById('fStatus').value,
     priority: document.getElementById('fPriority').value,
     progress: document.getElementById('fProgress').value,
     due: document.getElementById('fDue').value,
     remark: document.getElementById('fRemark').value.trim(),
     subtasks: [],
     created: todayStr(),
+    timestamp: Date.now()
   };
   if (!data.title) return;
 
@@ -776,7 +774,6 @@ function exportExcel() {
     '录入时间': fmt(r.created),
     '工作类型': r.category || '',
     '工作内容': r.title,
-    '状态': r.status,
     '紧急程度': r.priority,
     '进度': r.progress,
     '工作完成时限': fmt(r.due),

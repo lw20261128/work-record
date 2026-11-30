@@ -25,6 +25,7 @@ body {
 .btn.primary:hover { background: #255fd1; }
 .btn.danger { color: #d92d20; border-color: #f0b4ae; }
 .btn.danger:hover { background: #fef3f2; }
+.btn:disabled { opacity: .6; cursor: not-allowed; }
 
 .quick-add {
   display: flex; gap: 8px; padding: 10px 18px;
@@ -98,13 +99,18 @@ table tr:not(.editing) td:nth-child(2) {
   max-width: 96px; overflow: hidden; text-overflow: ellipsis;
 }
 
+/* --- 备注列：默认多行展开 --- */
 td.remark-cell {
-  white-space: normal; min-width: 100px; max-width: 160px;
-  font-size: 12px; color: #475467; line-height: 1.5; cursor: pointer;
+  white-space: normal; 
+  min-width: 200px; 
+  max-width: 300px;
+  font-size: 12px; 
+  color: #475467; 
+  line-height: 1.5;
+  max-height: 80px; /* 限制最高高度，防撑爆表格 */
+  overflow-y: auto; /* 超过高度内部滚动 */
+  word-break: break-all;
 }
-td.remark-cell .remark-full { display: none; }
-td.remark-cell.expanded .remark-full { display: inline; }
-td.remark-cell.expanded .remark-short { display: none; }
 
 tr.overdue { background: #fff6f5 !important; }
 tr.overdue td.title-cell::before { content: "⏰ "; }
@@ -126,7 +132,6 @@ tr.soon td.title-cell::before { content: "⏳ "; }
 .tag.urgent { background: #fef3f2; color: #d92d20; }
 .tag.normal { background: #fffaeb; color: #b54708; }
 .tag.longterm { background: #ecfdf3; color: #067647; }
-.status { padding: 2px 8px; border-radius: 10px; font-size: 12px; background: #f2f4f7; color: #475467; }
 
 tr.editing { background: #f5f8ff !important; }
 tr.editing td { vertical-align: top; }
@@ -141,7 +146,7 @@ tr.editing td { vertical-align: top; }
 }
 td.editing-title { min-width: 380px; max-width: 560px; white-space: normal; }
 .inline-textarea { resize: vertical; min-height: 72px; line-height: 1.6; overflow: hidden; }
-td.editing-remark { min-width: 200px; white-space: normal; }
+td.editing-remark { min-width: 250px; white-space: normal; }
 
 .row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .row-actions button {
@@ -195,9 +200,10 @@ td.editing-remark { min-width: 200px; white-space: normal; }
   .cal-btn { padding: 4px 10px; font-size: 12px; }
   .quick-add { padding: 8px 10px; }
   table { min-width: 760px; }
+  /* 手机端隐藏：勾选框(1)、录入时间(2)、备注(8) */
   table th:nth-child(1), table td:nth-child(1),
   table th:nth-child(2), table td:nth-child(2),
-  table th:nth-child(9), table tr:not(.editing) td:nth-child(9) { display: none; }
+  table th:nth-child(8), table tr:not(.editing) td:nth-child(8) { display: none; }
   td.editing-title { min-width: 220px; max-width: 280px; }
   td.title-cell { min-width: 180px; max-width: 240px; }
 }

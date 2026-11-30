@@ -37,9 +37,10 @@
       <div class="cal-tip" id="calTip">当前显示：全部工作事项</div>
     </section>
 
+    <!-- 筛选栏：删除了状态，新增了进度 -->
     <section class="filters">
       <input id="searchInput" type="text" placeholder="搜索工作内容/备注…" />
-      <select id="filterStatus"><option value="">全部状态</option></select>
+      <select id="filterProgress"><option value="">全部进度</option></select>
       <select id="filterPriority"><option value="">全部紧急程度</option></select>
       <select id="filterCategory"><option value="">全部工作类型</option></select>
       <select id="sortBy">
@@ -57,6 +58,7 @@
       <button id="btnBatchClear" class="btn">取消选择</button>
     </section>
 
+    <!-- 表格：删除了状态列 -->
     <div class="table-wrap">
       <table id="workTable">
         <thead>
@@ -65,7 +67,6 @@
             <th>录入时间</th>
             <th>工作类型</th>
             <th>工作内容</th>
-            <th>状态</th>
             <th>紧急程度</th>
             <th>进度</th>
             <th>工作完成时限</th>
@@ -78,6 +79,7 @@
       <p id="emptyTip" class="empty-tip" style="display:none;">暂无记录，点击"新增工作"开始吧～</p>
     </div>
 
+    <!-- 新增弹窗：删除了状态下拉 -->
     <div id="modalMask" class="modal-mask" style="display:none;">
       <div class="modal">
         <h2 id="modalTitle">新增工作</h2>
@@ -87,7 +89,6 @@
             <textarea id="fTitle" rows="3" required></textarea>
           </label>
           <label>工作类型<select id="fCategory"></select></label>
-          <label>状态<select id="fStatus"></select></label>
           <label>紧急程度<select id="fPriority"></select></label>
           <label>进度<select id="fProgress"></select></label>
           <label>工作完成时限<input type="date" id="fDue" /></label>
@@ -100,12 +101,12 @@
       </div>
     </div>
 
+    <!-- 管理弹窗：删除了状态管理Tab -->
     <div id="manageModalMask" class="modal-mask" style="display:none;">
       <div class="modal">
         <h2>管理选项</h2>
         <div class="manage-tabs" id="manageTabs">
           <button class="mtab active" data-tab="category">工作类型</button>
-          <button class="mtab" data-tab="status">状态</button>
           <button class="mtab" data-tab="priority">紧急程度</button>
           <button class="mtab" data-tab="progress">进度</button>
         </div>
