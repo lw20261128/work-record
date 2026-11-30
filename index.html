@@ -6,41 +6,23 @@
   <title>工作记录表</title>
   <link rel="stylesheet" href="style.css">
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
-
-  <!-- 登录/注册界面 -->
-  <div id="authScreen" class="auth-screen">
-    <div class="auth-card">
-      <h1>工作记录表</h1>
-      <p class="auth-sub" id="authSub">登录后使用</p>
-      <form id="authForm">
-        <label>邮箱<input type="email" id="authEmail" required autocomplete="username" /></label>
-        <label>密码<input type="password" id="authPassword" required autocomplete="current-password" minlength="6" /></label>
-        <div class="auth-actions">
-          <button type="submit" class="btn primary" id="btnAuthSubmit">登录</button>
-          <button type="button" class="btn" id="btnToggleAuth">没有账号？注册</button>
-        </div>
-        <p class="auth-msg" id="authMsg"></p>
-      </form>
-    </div>
-  </div>
-
-  <!-- 主界面（登录后显示） -->
-  <div id="appScreen" style="display:none;">
+  <div id="appScreen">
     <header class="topbar">
       <h1>工作记录表</h1>
       <div class="toolbar">
         <button id="btnAdd" class="btn primary">+ 新增工作</button>
-        <button id="btnExport" class="btn">导出 Excel</button>
+        <button id="btnExportExcel" class="btn">导出 Excel</button>
+        <button id="btnExportJson" class="btn">导出备份</button>
+        <button id="btnImportJson" class="btn">导入数据</button>
         <button id="btnManage" class="btn">管理</button>
-        <button id="btnLogout" class="btn">退出登录</button>
+        <input type="file" id="importFile" accept=".json" style="display: none;" />
       </div>
     </header>
 
     <section class="quick-add">
-      <input id="quickInput" type="text" placeholder="快捷录入：输入工作内容，回车即存（默认：一般/待办/未开始/第一个类型）" />
+      <input id="quickInput" type="text" placeholder="快捷录入：输入工作内容，回车即存" />
       <button id="btnQuickSave" class="btn primary">保存</button>
     </section>
 
@@ -140,7 +122,6 @@
       </div>
     </div>
   </div>
-
   <script src="app.js"></script>
 </body>
 </html>

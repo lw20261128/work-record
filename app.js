@@ -1,10 +1,8 @@
-/* ================= Supabase 配置 ================= */
-const SUPABASE_URL = 'https://izujvkrcgsnwmceegfqb.supabase.co';
-const SUPABASE_KEY = 'sb_publishable_S2fuRpo9L1v52MjWbB-Wwg_gX4whTFW';
-const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-
+/* ================= 数据层 ================= */
+const STORAGE_KEY = 'work_records_v1';
 const OPT_KEY = 'work_options_v1';
 const FILTER_KEY = 'work_filters_v1';
+
 const DEFAULT_OPTIONS = {
   category: ['行政', '业务', '临时事务'],
   status: ['待办', '进行中', '已完成'],
@@ -12,19 +10,10 @@ const DEFAULT_OPTIONS = {
   progress: ['未开始', '进行中', '过半', '基本完成', '已完成'],
 };
 
-let records = [];
-let options = loadOptions();
-let savedFilters = loadFilters();
-let currentUser = null;
-let authMode = 'login';
-
-let calYear = new Date().getFullYear();
-let selMonth = savedFilters.selMonth ?? null;
-let editingId = null;
-let manageTab = 'category';
-let selectedIds = new Set();
-let summaryFilterActive = false;
-
+function loadData() {
+  try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || []; } catch { return []; }
+}
+function saveData(d) { localStorage.setItem(STORAGE_KEY, JSON.stringify(d)); }
 function loadOptions() {
   try {
     const o = JSON.parse(localStorage.getItem(OPT_KEY));
@@ -37,6 +26,17 @@ function loadFilters() {
   try { return JSON.parse(localStorage.getItem(FILTER_KEY)) || {}; } catch { return {}; }
 }
 function saveFilters(f) { localStorage.setItem(FILTER_KEY, JSON.stringify(f)); }
+
+let records = loadData();
+let options = loadOptions();
+let savedFilters = loadFilters();
+
+let calYear = new Date().getFullYear();
+let selMonth = savedFilters.selMonth ?? null;
+let editingId = null;
+let manageTab = 'category';
+let selectedIds = new Set();
+let summaryFilterActive = false;
 
 /* ================= 工具 ================= */
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
@@ -76,135 +76,48 @@ function dueState(r) {
   return '';
 }
 
-/* ================= 登录/注册 ================= */
-const authScreen = document.getElementById('authScreen');
-const appScreen = document.getElementById('appScreen');
-const authForm = document.getElementById('authForm');
-const authMsg = document.getElementById('authMsg');
-const authSub = document.getElementById('authSub');
-const btnAuthSubmit = document.getElementById('btnAuthSubmit');
-const btnToggleAuth = document.getElementById('btnToggleAuth');
-
-btnToggleAuth.addEventListener('click', () => {
-  authMode = authMode === 'login' ? 'signup' : 'login';
-  if (authMode === 'login') {
-    authSub.textContent = '登录后使用';
-    btnAuthSubmit.textContent = '登录';
-    btnToggleAuth.textContent = '没有账号？注册';
-  } else {
-    authSub.textContent = '注册新账号';
-    btnAuthSubmit.textContent = '注册';
-    btnToggleAuth.textContent = '已有账号？登录';
-  }
-  authMsg.textContent = '';
+/* ================= 数据导入导出 ================= */
+document.getElementById('btnExportJson').addEventListener('click', () => {
+  const dataStr = JSON.stringify(records, null, 2);
+  const blob = new Blob([dataStr], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `工作记录表_备份_${todayStr()}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
 });
 
-authForm.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const email = document.getElementById('authEmail').value.trim();
-  const password = document.getElementById('authPassword').value;
-  authMsg.className = 'auth-msg';
-  authMsg.textContent = '处理中…';
-  btnAuthSubmit.disabled = true;
-  try {
-    if (authMode === 'login') {
-      const { error } = await sb.auth.signInWithPassword({ email, password });
-      if (error) throw error;
-    } else {
-      const { error } = await sb.auth.signUp({ email, password });
-      if (error) throw error;
-      authMsg.className = 'auth-msg ok';
-      authMsg.textContent = '注册成功，正在登录…';
+document.getElementById('btnImportJson').addEventListener('click', () => {
+  document.getElementById('importFile').click();
+});
+
+document.getElementById('importFile').addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (event) => {
+    try {
+      const importedData = JSON.parse(event.target.result);
+      if (Array.isArray(importedData)) {
+        if (confirm('导入将覆盖当前所有数据，确定吗？')) {
+          records = importedData;
+          saveData(records);
+          renderCalendar();
+          fillAllFilterSelects();
+          render();
+          alert('导入成功！');
+        }
+      } else {
+        alert('数据格式不正确，必须是数组');
+      }
+    } catch (err) {
+      alert('文件解析失败：' + err.message);
     }
-  } catch (err) {
-    authMsg.className = 'auth-msg error';
-    authMsg.textContent = err.message || '操作失败';
-  } finally {
-    btnAuthSubmit.disabled = false;
-  }
-});
-
-document.getElementById('btnLogout').addEventListener('click', async () => {
-  await sb.auth.signOut();
-});
-
-sb.auth.onAuthStateChange(async (event, session) => {
-  if (session && session.user) {
-    currentUser = session.user;
-    authScreen.style.display = 'none';
-    appScreen.style.display = 'block';
-    await loadRecords();
-    renderCalendar();
-    fillAllFilterSelects();
-    restoreFilters();
-    render();
-  } else {
-    currentUser = null;
-    records = [];
-    authScreen.style.display = 'flex';
-    appScreen.style.display = 'none';
-  }
-});
-
-/* ================= Supabase 数据读写 ================= */
-async function loadRecords() {
-  const { data, error } = await sb.from('works').select('*').order('created_at', { ascending: false });
-  if (error) { console.error(error); alert('加载数据失败：' + error.message); return; }
-  records = (data || []).map(rowToRec);
-}
-function rowToRec(row) {
-  return {
-    id: row.id,
-    title: row.title || '',
-    category: row.category || '',
-    status: row.status || '',
-    priority: row.priority || '',
-    progress: row.progress || '',
-    due: row.due || '',
-    remark: row.remark || '',
-    subtasks: Array.isArray(row.subtasks) ? row.subtasks : [],
-    created: row.created || '',
-    created_at: row.created_at,
   };
-}
-function recToRow(rec) {
-  return {
-    title: rec.title,
-    category: rec.category,
-    status: rec.status,
-    priority: rec.priority,
-    progress: rec.progress,
-    due: rec.due || null,
-    remark: rec.remark,
-    subtasks: rec.subtasks || [],
-    created: rec.created || todayStr(),
-  };
-}
-async function insertRecord(rec) {
-  const { data, error } = await sb.from('works').insert([{ ...recToRow(rec), user_id: currentUser.id }]).select();
-  if (error) { alert('新增失败：' + error.message); return null; }
-  return rowToRec(data[0]);
-}
-async function updateRecord(rec) {
-  const { error } = await sb.from('works').update(recToRow(rec)).eq('id', rec.id);
-  if (error) { alert('保存失败：' + error.message); return false; }
-  return true;
-}
-async function deleteRecord(id) {
-  const { error } = await sb.from('works').delete().eq('id', id);
-  if (error) { alert('删除失败：' + error.message); return false; }
-  return true;
-}
-async function deleteRecords(ids) {
-  const { error } = await sb.from('works').delete().in('id', ids);
-  if (error) { alert('批量删除失败：' + error.message); return false; }
-  return true;
-}
-async function markDoneRecords(ids) {
-  const { error } = await sb.from('works').update({ status: '已完成', progress: '已完成' }).in('id', ids);
-  if (error) { alert('批量更新失败：' + error.message); return false; }
-  return true;
-}
+  reader.readAsText(file);
+  e.target.value = '';
+});
 
 /* ================= 日历 ================= */
 const calMonthsEl = document.getElementById('calMonths');
@@ -496,26 +409,24 @@ tbody.addEventListener('change', e => {
   }
 });
 
-document.getElementById('btnBatchDone').addEventListener('click', async () => {
+document.getElementById('btnBatchDone').addEventListener('click', () => {
   if (!selectedIds.size) return;
   if (!confirm(`将选中的 ${selectedIds.size} 条标记为已完成？`)) return;
-  const ok = await markDoneRecords([...selectedIds]);
-  if (ok) {
-    records.forEach(r => { if (selectedIds.has(r.id)) { r.status = '已完成'; r.progress = '已完成'; } });
-    selectedIds.clear();
-    render();
-  }
+  records.forEach(r => {
+    if (selectedIds.has(r.id)) { r.status = '已完成'; r.progress = '已完成'; }
+  });
+  saveData(records);
+  selectedIds.clear();
+  render();
 });
 
-document.getElementById('btnBatchDel').addEventListener('click', async () => {
+document.getElementById('btnBatchDel').addEventListener('click', () => {
   if (!selectedIds.size) return;
   if (!confirm(`确定删除选中的 ${selectedIds.size} 条记录？`)) return;
-  const ok = await deleteRecords([...selectedIds]);
-  if (ok) {
-    records = records.filter(r => !selectedIds.has(r.id));
-    selectedIds.clear();
-    render();
-  }
+  records = records.filter(r => !selectedIds.has(r.id));
+  saveData(records);
+  selectedIds.clear();
+  render();
 });
 
 document.getElementById('btnBatchClear').addEventListener('click', () => {
@@ -526,18 +437,19 @@ document.getElementById('btnBatchClear').addEventListener('click', () => {
 
 /* ================= 新增/快捷录入 ================= */
 document.getElementById('btnAdd').addEventListener('click', () => openModal());
-document.getElementById('btnExport').addEventListener('click', exportExcel);
+document.getElementById('btnExportExcel').addEventListener('click', exportExcel);
 document.getElementById('btnManage').addEventListener('click', openManage);
 
 document.getElementById('btnQuickSave').addEventListener('click', quickSave);
 document.getElementById('quickInput').addEventListener('keydown', e => {
   if (e.key === 'Enter') quickSave();
 });
-async function quickSave() {
+function quickSave() {
   const input = document.getElementById('quickInput');
   const text = input.value.trim();
   if (!text) return;
-  const rec = {
+  records.push({
+    id: uid(),
     title: text,
     category: firstOf(options.category),
     status: firstOf(options.status) || '待办',
@@ -547,17 +459,14 @@ async function quickSave() {
     remark: '',
     subtasks: [],
     created: todayStr(),
-  };
-  const saved = await insertRecord(rec);
-  if (saved) {
-    records.unshift(saved);
-    input.value = '';
-    renderCalendar(); render();
-  }
+  });
+  saveData(records);
+  input.value = '';
+  renderCalendar(); render();
 }
 
 /* ================= 表格内点击事件 ================= */
-tbody.addEventListener('click', async e => {
+tbody.addEventListener('click', e => {
   const remarkCell = e.target.closest('[data-remark-toggle]');
   if (remarkCell) { remarkCell.classList.toggle('expanded'); return; }
 
@@ -572,7 +481,7 @@ tbody.addEventListener('click', async e => {
     const rec = records.find(r => r.id === cb.dataset.rid);
     if (rec) {
       const st = (rec.subtasks||[]).find(s => s.id === cb.dataset.stid);
-      if (st) { st.done = cb.checked; await updateRecord(rec); }
+      if (st) { st.done = cb.checked; saveData(records); }
     }
     return;
   }
@@ -583,6 +492,7 @@ tbody.addEventListener('click', async e => {
       collectSubtasksFromEditingRow(rec);
       rec.subtasks = rec.subtasks || [];
       rec.subtasks.push({ id: uid(), text: '', done: false });
+      saveData(records);
       render();
     }
     return;
@@ -595,6 +505,7 @@ tbody.addEventListener('click', async e => {
       if (rec) {
         collectSubtasksFromEditingRow(rec);
         rec.subtasks = (rec.subtasks||[]).filter(s => s.id !== delBtn.dataset.stdel);
+        saveData(records);
         render();
       }
     }
@@ -610,13 +521,10 @@ tbody.addEventListener('click', async e => {
   if (act === 'edit') { editingId = id; render(); }
   else if (act === 'cancel') { editingId = null; render(); }
   else if (act === 'save') saveInline(id);
-  else if (act === 'done') {
-    rec.status = '已完成'; rec.progress = '已完成';
-    const ok = await updateRecord(rec);
-    if (ok) render();
-  }
+  else if (act === 'done') { rec.status = '已完成'; rec.progress = '已完成'; saveData(records); render(); }
   else if (act === 'copy') {
     const newRec = {
+      id: uid(),
       title: rec.title,
       category: rec.category,
       status: firstOf(options.status) || '待办',
@@ -627,22 +535,20 @@ tbody.addEventListener('click', async e => {
       subtasks: (rec.subtasks||[]).map(s => ({ id: uid(), text: s.text, done: false })),
       created: todayStr(),
     };
-    const saved = await insertRecord(newRec);
-    if (saved) { records.unshift(saved); render(); }
+    records.push(newRec);
+    saveData(records);
+    render();
   }
   else if (act === 'del') {
     if (confirm('确定删除这条工作记录吗？')) {
-      const ok = await deleteRecord(id);
-      if (ok) {
-        records = records.filter(r => r.id !== id);
-        selectedIds.delete(id);
-        render();
-      }
+      records = records.filter(r => r.id !== id);
+      selectedIds.delete(id);
+      saveData(records); render();
     }
   }
 });
 
-async function saveInline(id) {
+function saveInline(id) {
   const tr = tbody.querySelector('tr.editing');
   if (!tr) return;
   const rec = records.find(r => r.id === id);
@@ -671,17 +577,15 @@ async function saveInline(id) {
   tr.querySelectorAll('[data-strow]').forEach(row => {
     const textEl = row.querySelector('.st-text');
     const doneEl = row.querySelector('.st-done');
-    const stid = row.dataset.strow;
+    const id = row.dataset.strow;
     const text = textEl.value.trim();
-    if (text) newSubs.push({ id: stid, text, done: doneEl.checked });
+    if (text) newSubs.push({ id, text, done: doneEl.checked });
   });
   rec.subtasks = newSubs;
 
-  const ok = await updateRecord(rec);
-  if (ok) {
-    editingId = null;
-    render();
-  }
+  saveData(records);
+  editingId = null;
+  render();
 }
 
 ['searchInput','filterStatus','filterPriority','filterCategory','sortBy'].forEach(id => {
@@ -719,7 +623,7 @@ function closeModal() { modalMask.style.display = 'none'; }
 document.getElementById('btnCancel').addEventListener('click', closeModal);
 modalMask.addEventListener('click', e => { if (e.target === modalMask) closeModal(); });
 
-workForm.addEventListener('submit', async e => {
+workForm.addEventListener('submit', e => {
   e.preventDefault();
   const data = {
     title: document.getElementById('fTitle').value.trim(),
@@ -734,12 +638,10 @@ workForm.addEventListener('submit', async e => {
   };
   if (!data.title) return;
 
-  const saved = await insertRecord(data);
-  if (saved) {
-    records.unshift(saved);
-    closeModal();
-    renderCalendar(); render();
-  }
+  records.push({ id: uid(), ...data });
+  saveData(records);
+  closeModal();
+  renderCalendar(); render();
 });
 
 /* ================= 管理面板 ================= */
@@ -804,7 +706,7 @@ manageModalMask.addEventListener('click', e => {
   if (e.target === manageModalMask) manageModalMask.style.display = 'none';
 });
 
-/* ================= 导出 ================= */
+/* ================= 导出 Excel ================= */
 function exportExcel() {
   if (!records.length) { alert('暂无数据可导出'); return; }
   const rows = records.map(r => ({
@@ -825,3 +727,8 @@ function exportExcel() {
   const name = `工作记录_${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}.xlsx`;
   XLSX.writeFile(wb, name);
 }
+
+/* ================= 启动 ================= */
+renderCalendar();
+restoreFilters();
+render();
