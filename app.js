@@ -1,4 +1,4 @@
-/* ================= 数据层与文件绑定 ================= */
+/* ================= 基础变量与配置 ================= */
 const OPT_KEY = 'work_options_v1';
 const FILTER_KEY = 'work_filters_v1';
 const FILE_HANDLE_KEY = 'work_file_handle_v1';
@@ -15,6 +15,14 @@ let options = loadOptions();
 let savedFilters = loadFilters();
 let fileHandle = null;
 
+// 核心变量补齐
+let calYear = new Date().getFullYear();
+let selMonth = savedFilters.selMonth ?? null;
+let editingId = null;
+let manageTab = 'category';
+let selectedIds = new Set();
+let summaryFilterActive = false;
+
 function loadOptions() {
   try {
     const o = JSON.parse(localStorage.getItem(OPT_KEY));
@@ -28,7 +36,7 @@ function loadFilters() {
 }
 function saveFilters(f) { localStorage.setItem(FILTER_KEY, JSON.stringify(f)); }
 
-/* ================= 自动绑定本地文件逻辑 ================= */
+/* ================= 自动保存到本地文件逻辑 ================= */
 async function initFileSystem() {
   try {
     const db = await openDB();
@@ -46,10 +54,9 @@ async function initFileSystem() {
   render();
 }
 
-// 绑定按钮点击事件
 document.getElementById('btnExportJson').addEventListener('click', async () => {
   if (!window.showSaveFilePicker) {
-    alert("您的浏览器不支持自动保存功能，请使用 Edge 或 Chrome 浏览器。");
+    alert("您的浏览器不支持自动保存，请使用最新的 Edge 或 Chrome。");
     return;
   }
   try {
@@ -67,33 +74,24 @@ document.getElementById('btnExportJson').addEventListener('click', async () => {
   }
 });
 
-// 写入文件
 async function saveToFile() {
   if (!fileHandle) return;
   try {
     const writable = await fileHandle.createWritable();
     await writable.write(JSON.stringify(records, null, 2));
     await writable.close();
-  } catch (e) {
-    console.error("自动保存到文件失败：", e);
-  }
+  } catch (e) { console.error("自动保存到文件失败：", e); }
 }
 
-// 从文件读取
 async function loadFromFile() {
   if (!fileHandle) return;
   try {
     const file = await fileHandle.getFile();
     const text = await file.text();
-    if (text.trim()) {
-      records = JSON.parse(text);
-    }
-  } catch (e) {
-    console.error("从文件读取失败：", e);
-  }
+    if (text.trim()) records = JSON.parse(text);
+  } catch (e) { console.error("从文件读取失败：", e); }
 }
 
-// 辅助：IndexedDB 用于保存文件句柄
 function openDB() {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open('WorkAppDB', 1);
@@ -118,13 +116,43 @@ function setHandle(db, key, val) {
   });
 }
 
-// 所有的更新动作都要触发一次自动保存
 function saveData() {
   localStorage.setItem('work_records_v1', JSON.stringify(records));
   saveToFile();
 }
 
-/* ================= 其他工具 ================= */
+/* ================= 手动导入逻辑 ================= */
+document.getElementById('btnImportJson').addEventListener('click', () => {
+  document.getElementById('importFile').click();
+});
+document.getElementById('importFile').addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (event) => {
+    try {
+      const importedData = JSON.parse(event.target.result);
+      if (Array.isArray(importedData)) {
+        if (confirm('导入将覆盖当前所有数据，确定吗？')) {
+          records = importedData;
+          saveData();
+          renderCalendar();
+          fillAllFilterSelects();
+          render();
+          alert('导入成功！');
+        }
+      } else {
+        alert('数据格式不正确，必须是数组');
+      }
+    } catch (err) {
+      alert('文件解析失败：' + err.message);
+    }
+  };
+  reader.readAsText(file);
+  e.target.value = '';
+});
+
+/* ================= 工具函数 ================= */
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
 function pad(n) { return String(n).padStart(2, '0'); }
 function todayStr() {
@@ -162,38 +190,7 @@ function dueState(r) {
   return '';
 }
 
-/* ================= 手动导入导出 ================= */
-document.getElementById('btnImportJson').addEventListener('click', () => {
-  document.getElementById('importFile').click();
-});
-document.getElementById('importFile').addEventListener('change', (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = (event) => {
-    try {
-      const importedData = JSON.parse(event.target.result);
-      if (Array.isArray(importedData)) {
-        if (confirm('导入将覆盖当前所有数据，确定吗？')) {
-          records = importedData;
-          saveData();
-          renderCalendar();
-          fillAllFilterSelects();
-          render();
-          alert('导入成功！');
-        }
-      } else {
-        alert('数据格式不正确，必须是数组');
-      }
-    } catch (err) {
-      alert('文件解析失败：' + err.message);
-    }
-  };
-  reader.readAsText(file);
-  e.target.value = '';
-});
-
-/* ================= 日历与渲染等 ================= */
+/* ================= 日历与筛选 ================= */
 const calMonthsEl = document.getElementById('calMonths');
 const calTipEl = document.getElementById('calTip');
 const MONTH_NAMES = ['1月','2月','3月','4月','5月','6月','7月','8月','9月','10月','11月','12月'];
@@ -215,9 +212,7 @@ function renderCalendar() {
     });
     calMonthsEl.appendChild(btn);
   });
-  calTipEl.textContent = selMonth === null
-    ? '当前显示：全部工作事项'
-    : `当前显示：${calYear}年${selMonth+1}月录入的工作`;
+  calTipEl.textContent = selMonth === null ? '当前显示：全部工作事项' : `当前显示：${calYear}年${selMonth+1}月录入的工作`;
 }
 
 function persistFilters() {
@@ -250,6 +245,7 @@ function fillFilterSelect(id, list, placeholder) {
   if (list.includes(cur)) el.value = cur;
 }
 
+/* ================= 统计与汇总 ================= */
 function renderStats() {
   const now = new Date();
   const ym = `${now.getFullYear()}-${pad(now.getMonth()+1)}`;
@@ -274,6 +270,7 @@ function renderSummary() {
   bar.onclick = () => { summaryFilterActive = !summaryFilterActive; render(); };
 }
 
+/* ================= 表格渲染 ================= */
 const tbody = document.getElementById('tableBody');
 const emptyTip = document.getElementById('emptyTip');
 

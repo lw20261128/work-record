@@ -14,7 +14,7 @@
       <div class="toolbar">
         <button id="btnAdd" class="btn primary">+ 新增工作</button>
         <button id="btnExportExcel" class="btn">导出 Excel</button>
-        <button id="btnExportJson" class="btn">导出备份</button>
+        <button id="btnExportJson" class="btn">绑定自动保存</button>
         <button id="btnImportJson" class="btn">导入数据</button>
         <button id="btnManage" class="btn">管理</button>
         <input type="file" id="importFile" accept=".json" style="display: none;" />
@@ -78,7 +78,6 @@
       <p id="emptyTip" class="empty-tip" style="display:none;">暂无记录，点击"新增工作"开始吧～</p>
     </div>
 
-    <!-- 新增弹窗 -->
     <div id="modalMask" class="modal-mask" style="display:none;">
       <div class="modal">
         <h2 id="modalTitle">新增工作</h2>
@@ -101,7 +100,6 @@
       </div>
     </div>
 
-    <!-- 管理弹窗 -->
     <div id="manageModalMask" class="modal-mask" style="display:none;">
       <div class="modal">
         <h2>管理选项</h2>
