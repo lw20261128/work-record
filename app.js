@@ -197,7 +197,7 @@ function renderAttachmentList() {
       <button type="button" class="btn-del-attach" data-att-del="${idx}">×</button>
     </div>
   `).join('');
-  list.querySelectorAll('[data-att-del]').forEach(btn => {
+  list.querySelectorAll('[data-del-attach]').forEach(btn => {
     btn.onclick = () => {
       currentAttachments.splice(parseInt(btn.dataset.attDel), 1);
       renderAttachmentList();
@@ -349,10 +349,10 @@ function checkDailyReminder() {
             <tr>
               <td>${escapeHtml(r.category)}</td>
               <td>${escapeHtml(r.title)}</td>
-              <td><span style="color:${r.due < today ? '#d92d20' : '#b54708'}">${fmt(r.due)}</span></td>
+              <td><span style="color:${String(r.due).slice(0,10) < today ? '#d92d20' : '#b54708'}">${fmt(r.due)}</span></td>
               <td class="reminder-actions">
-                <button onclick="reminderDone('${r.id}')">完成</button>
-                <button onclick="reminderEdit('${r.id}')">编辑</button>
+                <button class="btn" style="padding:2px 6px;font-size:12px;" onclick="window.reminderDone('${r.id}')">完成</button>
+                <button class="btn" style="padding:2px 6px;font-size:12px;" onclick="window.reminderEdit('${r.id}')">编辑</button>
               </td>
             </tr>
           `).join('')}
@@ -365,12 +365,12 @@ function checkDailyReminder() {
 }
 document.getElementById('btnCloseReminder').onclick = () => document.getElementById('dailyReminderMask').style.display = 'none';
 
-// 弹窗内操作绑定
-window.reminderDone = (id) => {
+// 弹窗内操作绑定到 window 全局
+window.reminderDone = function(id) {
   const rec = records.find(r => r.id === id);
   if (rec) { rec.progress = '已完成'; saveData(); checkDailyReminder(); render(); document.getElementById('dailyReminderMask').style.display = 'none'; }
 };
-window.reminderEdit = (id) => {
+window.reminderEdit = function(id) {
   editingId = id;
   document.getElementById('dailyReminderMask').style.display = 'none';
   render();
@@ -421,7 +421,6 @@ function renderSubtasksEdit(r) {
   return `<div class="subtask-box"><div class="subtask-list open" id="edit_st_${r.id}">${rows}</div><button class="btn" data-stadd="${r.id}" style="margin-top:6px;padding:3px 10px;font-size:12px;">+ 添加子任务</button></div>`;
 }
 
-// 主渲染函数
 function render() {
   const kw = document.getElementById('searchInput').value.trim().toLowerCase();
   const fAlert = document.getElementById('filterAlert').value;
@@ -495,7 +494,7 @@ function render() {
   fillAllFilterSelects();
   updateBatchBar();
   renderStats();
-  // 顶部提醒条
+  
   const overdue = records.filter(r => dueState(r) === 'overdue').length;
   const soon = records.filter(r => dueState(r) === 'soon').length;
   const bar = document.getElementById('summaryBar');
@@ -520,7 +519,6 @@ document.getElementById('checkAll').onchange = (e) => {
   updateBatchBar();
 };
 
-/* ================= 事件绑定 ================= */
 tbody.addEventListener('change', e => {
   const cb = e.target.closest('input.row-check');
   if (cb) { if (cb.checked) selectedIds.add(cb.dataset.id); else selectedIds.delete(cb.dataset.id); updateBatchBar(); }
@@ -600,7 +598,7 @@ function openModal() {
   fillSelect(document.getElementById('fCategory'), options.category, firstOf(options.category));
   fillSelect(document.getElementById('fPriority'), options.priority, options.priority.includes('一般') ? '一般' : firstOf(options.priority));
   fillSelect(document.getElementById('fProgress'), options.progress, firstOf(options.progress) || '未开始');
-  document.getElementById('fDue').value = getDefaultDueDate(); // 新增默认加3天
+  document.getElementById('fDue').value = getDefaultDueDate();
   currentAttachments = []; renderAttachmentList();
   modalMask.style.display = 'flex'; document.getElementById('fTitle').focus();
 }
