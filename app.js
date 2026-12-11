@@ -188,6 +188,7 @@ document.getElementById('btnAddFile').addEventListener('click', () => {
 
 function renderAttachmentList() {
   const list = document.getElementById('attachmentList');
+  if(!list) return;
   list.innerHTML = currentAttachments.map((att, idx) => `
     <div class="attachment-item">
       ${att.isImage ? `<img src="${att.base64}" />` : `<div class="file-icon">📎</div><div class="file-name" title="${escapeHtml(att.originalName)}">${escapeHtml(att.originalName)}</div>`}
@@ -422,6 +423,15 @@ function renderSubtasksEdit(r) {
   return `<div class="subtask-box"><div class="subtask-list open" id="edit_st_${r.id}">${rows}</div><button class="btn" data-stadd="${r.id}" style="margin-top:6px;padding:3px 10px;font-size:12px;">+ 添加子任务</button></div>`;
 }
 
+/* 这里是渲染表格中附件的关键函数 */
+function renderAttachmentsView(r) {
+  const atts = r.attachments || [];
+  if (!atts.length) return '';
+  const imgs = atts.filter(a => a.isImage).map(a => `<img src="${a.base64}" class="table-thumb" title="点击查看原图" onclick="window.open(this.src)">`).join('');
+  const files = atts.filter(a => !a.isImage).map(a => `<span class="table-file-tag">📎 ${escapeHtml(a.originalName)}</span>`).join('');
+  return `<div class="table-attachments">${imgs}${files}</div>`;
+}
+
 function render() {
   const kw = document.getElementById('searchInput').value.trim().toLowerCase();
   const fAlert = document.getElementById('filterAlert').value;
@@ -481,7 +491,11 @@ function render() {
         <td><input type="checkbox" class="row-check" data-id="${r.id}" ${selectedIds.has(r.id)?'checked':''} /></td>
         <td>${fmt(r.created)}</td>
         <td>${escapeHtml(r.category || '')}</td>
-        <td class="title-cell"><div>${escapeHtml(r.title)}</div>${renderSubtasksView(r)}</td>
+        <td class="title-cell">
+          <div>${escapeHtml(r.title)}</div>
+          ${renderSubtasksView(r)}
+          ${renderAttachmentsView(r)}
+        </td>
         <td><span class="tag ${priorityClass(r.priority)}">${escapeHtml(r.priority)}</span></td>
         <td>${escapeHtml(r.progress)}</td>
         <td>${fmt(r.due)}</td>
