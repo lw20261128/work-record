@@ -155,21 +155,26 @@ async function handleFileInsert(file, isImage) {
     alert("请先点击上方的【绑定附件库】按钮，选择一个本地文件夹来存放文件！");
     return;
   }
+
+  // 【核心修复】：强制弹出授权，必须用户点头才往下走
+  try {
+    const permission = await attachDirHandle.queryPermission({ mode: 'readwrite' });
+    if (permission !== 'granted') {
+      const req = await attachDirHandle.requestPermission({ mode: 'readwrite' });
+      if (req !== 'granted') {
+        alert("您拒绝了文件写入权限，附件无法保存。");
+        return;
+      }
+    }
+  } catch(e) {
+    alert("授权检查失败：" + e.message); return;
+  }
+
   const now = new Date();
   const timestamp = `${now.getFullYear()}${pad(now.getMonth()+1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
   const newName = `${timestamp}_${file.name}`;
 
   try {
-    // 【核心修复】：写入前强制检查权限，防止浏览器偷偷拦截
-    const permission = await attachDirHandle.queryPermission({ mode: 'readwrite' });
-    if (permission !== 'granted') {
-      const request = await attachDirHandle.requestPermission({ mode: 'readwrite' });
-      if (request !== 'granted') {
-        alert("未获得文件夹写入权限，文件未保存！请重新点击【绑定附件库】。");
-        return;
-      }
-    }
-
     // 真正写入本地文件夹
     const newFileHandle = await attachDirHandle.getFileHandle(newName, { create: true });
     const writable = await newFileHandle.createWritable();
