@@ -4,10 +4,11 @@ const FILTER_KEY = 'work_filters_v1';
 const FILE_HANDLE_KEY = 'work_file_handle_v1';
 const API_KEY_STORAGE = 'work_deepseek_api_key';
 
+// 已更新为你的专属工作类型和简化进度
 const DEFAULT_OPTIONS = {
-  category: ['行政', '业务', '临时事务'],
+  category: ['以旧换新', '资金划付', '审计', '费用结算', '项目开发', '直连平台'],
   priority: ['紧急', '一般', '长期'],
-  progress: ['未开始', '进行中', '过半', '基本完成', '已完成'],
+  progress: ['未开始', '进行中', '已完成'],
 };
 
 let records = [];
