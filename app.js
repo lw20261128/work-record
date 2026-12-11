@@ -17,7 +17,7 @@ let options = loadOptions();
 let savedFilters = loadFilters();
 let fileHandle = null;
 let attachDirHandle = null;
-let currentAttachments = []; // 用于新增/编辑时的临时附件列表
+let currentAttachments = []; 
 
 let calYear = new Date().getFullYear();
 let selMonth = savedFilters.selMonth ?? null;
@@ -144,31 +144,28 @@ async function handleFileInsert(file, isImage) {
     alert("请先点击上方的【绑定附件库】按钮，选择一个本地文件夹来存放文件！");
     return;
   }
-  // 生成时间戳+原名
   const now = new Date();
   const timestamp = `${now.getFullYear()}${pad(now.getMonth()+1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
   const newName = `${timestamp}_${file.name}`;
 
   try {
-    // 写入本地文件夹
     const newFileHandle = await attachDirHandle.getFileHandle(newName, { create: true });
     const writable = await newFileHandle.createWritable();
     await writable.write(file);
     await writable.close();
 
-    // 记录到临时附件列表（如果文件本身不大，转Base64用于预览）
     const reader = new FileReader();
     reader.onload = (e) => {
       currentAttachments.push({
         name: newName,
         originalName: file.name,
         isImage: isImage,
-        base64: isImage ? e.target.result : '' // 只有图片存预览，其他存空
+        base64: isImage ? e.target.result : '' 
       });
       renderAttachmentList();
     };
     if (isImage) reader.readAsDataURL(file);
-    else reader.onload(); // 直接触发
+    else reader.onload(); 
   } catch (err) {
     alert("写入文件库失败：" + err.message);
   }
@@ -231,6 +228,11 @@ function autoGrow(el) {
   });
 }
 function firstOf(arr) { return arr && arr.length ? arr[0] : ''; }
+function fillSelect(el, list, selected) {
+  el.innerHTML = list.map(o =>
+    `<option value="${escapeHtml(o)}"${o === selected ? ' selected' : ''}>${escapeHtml(o)}</option>`
+  ).join('');
+}
 
 function dueEndTime(due) {
   if (!due) return null;
@@ -336,7 +338,7 @@ function checkDailyReminder() {
   const dueTasks = records.filter(r => {
     if (r.progress === '已完成' || !r.due) return false;
     const d = String(r.due).slice(0, 10);
-    return d <= today; // 包含今天和已过期
+    return d <= today; 
   });
 
   if (dueTasks.length > 0) {
@@ -365,7 +367,6 @@ function checkDailyReminder() {
 }
 document.getElementById('btnCloseReminder').onclick = () => document.getElementById('dailyReminderMask').style.display = 'none';
 
-// 弹窗内操作绑定到 window 全局
 window.reminderDone = function(id) {
   const rec = records.find(r => r.id === id);
   if (rec) { rec.progress = '已完成'; saveData(); checkDailyReminder(); render(); document.getElementById('dailyReminderMask').style.display = 'none'; }
