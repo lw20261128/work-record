@@ -2,8 +2,8 @@
 const OPT_KEY = 'work_options_v1';
 const FILTER_KEY = 'work_filters_v1';
 const FILE_HANDLE_KEY = 'work_file_handle_v1';
+const API_KEY_STORAGE = 'work_deepseek_api_key';
 
-// 移除了 status 字段
 const DEFAULT_OPTIONS = {
   category: ['行政', '业务', '临时事务'],
   priority: ['紧急', '一般', '长期'],
@@ -158,10 +158,6 @@ function todayStr() {
   const d = new Date();
   return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
 }
-function nowStr() {
-  const d = new Date();
-  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-}
 function fmt(s) { return s ? String(s).slice(0, 10) : ''; }
 function escapeHtml(s) {
   if (s == null) return '';
@@ -183,7 +179,6 @@ function dueEndTime(due) {
   if (parts.length !== 3) return null;
   return new Date(+parts[0], +parts[1] - 1, +parts[2], 23, 59, 59, 999).getTime();
 }
-// 适配去掉了 status 字段
 function dueState(r) {
   if (!r.due || r.progress === '已完成') return '';
   const end = dueEndTime(r.due);
@@ -193,6 +188,138 @@ function dueState(r) {
   if (diff <= 24 * 3600 * 1000) return 'soon';
   return '';
 }
+
+/* ================= AI 辅助逻辑 ================= */
+async function callDeepSeek(promptText) {
+  const apiKey = localStorage.getItem(API_KEY_STORAGE);
+  if (!apiKey) {
+    alert("请先在【管理】->【AI 设置】中填入你的 DeepSeek API Key！");
+    throw new Error("No API Key");
+  }
+  const res = await fetch('https://api.deepseek.com/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${apiKey}`
+    },
+    body: JSON.stringify({
+      model: "deepseek-chat",
+      messages: [{ role: "user", content: promptText }],
+      temperature: 0.3
+    })
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.error?.message || "请求失败");
+  }
+  const data = await res.json();
+  return data.choices[0].message.content.trim();
+}
+
+// 弹窗内的 AI 润色
+document.getElementById('btnAiPolishForm').addEventListener('click', async () => {
+  const titleEl = document.getElementById('fTitle');
+  const text = titleEl.value.trim();
+  if (!text) { alert("请先输入工作内容！"); return; }
+  
+  const btn = document.getElementById('btnAiPolishForm');
+  btn.textContent = "处理中...";
+  btn.disabled = true;
+
+  try {
+    const prompt = `你是一个职场助理。请把下面这段口语化的工作记录，润色成正式的、书面化的工作汇报语言，保持原意，直接输出润色后的文字，不要任何多余的解释：\n\n${text}`;
+    const result = await callDeepSeek(prompt);
+    titleEl.value = result;
+  } catch (e) {
+    alert("AI 润色失败：" + e.message);
+  } finally {
+    btn.textContent = "✨ AI 润色";
+    btn.disabled = false;
+  }
+});
+
+// 月度总结逻辑
+const summaryMask = document.getElementById('aiSummaryMask');
+const summaryMonthSelect = document.getElementById('summaryMonth');
+
+document.getElementById('btnMonthlySummary').addEventListener('click', () => {
+  // 动态填充月份选择器
+  const months = new Set();
+  records.forEach(r => { if(r.created) months.add(r.created.slice(0, 7)); });
+  const nowMonth = todayStr().slice(0, 7);
+  months.add(nowMonth); // 至少保证有当前月
+  
+  summaryMonthSelect.innerHTML = Array.from(months).sort().reverse().map(m => 
+    `<option value="${m}">${m.replace('-', '年')}月</option>`
+  ).join('');
+
+  document.getElementById('summaryResultArea').style.display = 'none';
+  summaryMask.style.display = 'flex';
+});
+
+document.getElementById('btnCloseSummary').addEventListener('click', () => { summaryMask.style.display = 'none'; });
+
+document.getElementById('btnGenerateSummary').addEventListener('click', async () => {
+  const targetMonth = summaryMonthSelect.value;
+  const targetRecords = records.filter(r => r.created.startsWith(targetMonth));
+  
+  if (targetRecords.length === 0) { alert("该月没有工作记录，无法生成总结。"); return; }
+
+  // 按工作类型分组打包数据
+  const grouped = {};
+  targetRecords.forEach(r => {
+    const cat = r.category || '未分类';
+    if (!grouped[cat]) grouped[cat] = [];
+    grouped[cat].push({
+      内容: r.title,
+      进度: r.progress,
+      备注: r.remark || '',
+      子任务: (r.subtasks||[]).map(s => (s.done ? '已完成-' : '未完成-') + s.text).join('；')
+    });
+  });
+
+  const dataStr = JSON.stringify(grouped, null, 2);
+  const prompt = `你是一个专业的职场汇报助手。请根据以下我这个月的按类型分组的工作数据，写一份月度工作总结。
+要求：直接输出总结正文，不要包含任何“好的，为你总结如下”等废话。严格按照以下格式输出：
+【${targetMonth.replace('-', '年')}月 工作分类汇报】
+
+1. [工作类型名称]
+* [核心成果/进展]：提炼该类型下已完成或重要的工作内容。
+* [常规/日常处理]：归纳该类型下的日常事务。
+* [遗留问题]：若有逾期未完成的事项，提取出来。
+
+（如果有多个工作类型，请依次写出 2、3...）
+
+【下一步工作计划】
+* 根据当前数据中进度不是“已完成”的事项，自动提取提炼为下月计划。
+
+这是我的数据：
+${dataStr}`;
+
+  const btn = document.getElementById('btnGenerateSummary');
+  btn.textContent = "AI 正在生成中...";
+  btn.disabled = true;
+  document.getElementById('summaryResultArea').style.display = 'block';
+  document.getElementById('summaryResult').value = "请稍候，正在总结...";
+
+  try {
+    const result = await callDeepSeek(prompt);
+    document.getElementById('summaryResult').value = result;
+  } catch (e) {
+    document.getElementById('summaryResult').value = "生成失败：" + e.message;
+  } finally {
+    btn.textContent = "开始生成";
+    btn.disabled = false;
+  }
+});
+
+document.getElementById('btnCopySummary').addEventListener('click', () => {
+  const text = document.getElementById('summaryResult').value;
+  navigator.clipboard.writeText(text).then(() => {
+    alert("已复制到剪贴板！");
+  });
+});
+
 
 /* ================= 日历与筛选 ================= */
 const calMonthsEl = document.getElementById('calMonths');
@@ -373,7 +500,6 @@ function render() {
         return a.due.localeCompare(b.due);
       case 'priority': return (priOrder[a.priority] ?? 99) - (priOrder[b.priority] ?? 99);
       default: 
-        // 默认按录入时间倒序，同一天则根据毫秒时间戳倒序
         const dateComp = (b.created||'').localeCompare(a.created||'');
         if (dateComp !== 0) return dateComp;
         return (b.timestamp || 0) - (a.timestamp || 0);
@@ -414,7 +540,6 @@ function render() {
       `;
       tr.querySelectorAll('textarea.inline-textarea').forEach(autoGrow);
     } else {
-      // 备注列直接显示全部内容
       tr.innerHTML = `
         <td><input type="checkbox" class="row-check" data-id="${r.id}" ${selectedIds.has(r.id)?'checked':''} /></td>
         <td>${fmt(r.created)}</td>
@@ -707,8 +832,11 @@ workForm.addEventListener('submit', e => {
   renderCalendar(); render();
 });
 
+/* ================= 管理面板与 AI 设置 ================= */
 const manageModalMask = document.getElementById('manageModalMask');
 const manageListEl = document.getElementById('manageList');
+const aiSettingsArea = document.getElementById('aiSettingsArea');
+const catAddArea = document.getElementById('catAddArea');
 
 function openManage() {
   manageTab = 'category';
@@ -720,6 +848,17 @@ function renderManageTabs() {
   document.querySelectorAll('.mtab').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.tab === manageTab);
   });
+  
+  if (manageTab === 'ai') {
+    manageListEl.style.display = 'none';
+    catAddArea.style.display = 'none';
+    aiSettingsArea.style.display = 'block';
+    document.getElementById('apiKeyInput').value = localStorage.getItem(API_KEY_STORAGE) || '';
+  } else {
+    manageListEl.style.display = 'block';
+    catAddArea.style.display = 'flex';
+    aiSettingsArea.style.display = 'none';
+  }
 }
 document.getElementById('manageTabs').addEventListener('click', e => {
   const btn = e.target.closest('.mtab');
@@ -729,7 +868,17 @@ document.getElementById('manageTabs').addEventListener('click', e => {
   renderManageList();
 });
 
+document.getElementById('btnSaveApiKey').addEventListener('click', () => {
+  const key = document.getElementById('apiKeyInput').value.trim();
+  if (key && !key.startsWith('sk-')) {
+    alert("Key 格式似乎不对，通常以 sk- 开头。");
+  }
+  localStorage.setItem(API_KEY_STORAGE, key);
+  alert("API Key 已保存在本地浏览器！");
+});
+
 function renderManageList() {
+  if (manageTab === 'ai') return;
   const list = options[manageTab];
   manageListEl.innerHTML = list.map((item, idx) => `
     <div class="cat-item">
@@ -768,6 +917,7 @@ manageModalMask.addEventListener('click', e => {
   if (e.target === manageModalMask) manageModalMask.style.display = 'none';
 });
 
+/* ================= 导出 Excel ================= */
 function exportExcel() {
   if (!records.length) { alert('暂无数据可导出'); return; }
   const rows = records.map(r => ({

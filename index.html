@@ -13,6 +13,7 @@
       <h1>工作记录表</h1>
       <div class="toolbar">
         <button id="btnAdd" class="btn primary">+ 新增工作</button>
+        <button id="btnMonthlySummary" class="btn" style="background: #f0f6ff; color: #2f6feb; border-color: #b8cdf5;">📊 AI 月度总结</button>
         <button id="btnExportExcel" class="btn">导出 Excel</button>
         <button id="btnExportJson" class="btn">绑定自动保存</button>
         <button id="btnImportJson" class="btn">导入数据</button>
@@ -37,7 +38,6 @@
       <div class="cal-tip" id="calTip">当前显示：全部工作事项</div>
     </section>
 
-    <!-- 筛选栏：删除了状态，新增了进度 -->
     <section class="filters">
       <input id="searchInput" type="text" placeholder="搜索工作内容/备注…" />
       <select id="filterProgress"><option value="">全部进度</option></select>
@@ -58,7 +58,6 @@
       <button id="btnBatchClear" class="btn">取消选择</button>
     </section>
 
-    <!-- 表格：删除了状态列 -->
     <div class="table-wrap">
       <table id="workTable">
         <thead>
@@ -79,7 +78,7 @@
       <p id="emptyTip" class="empty-tip" style="display:none;">暂无记录，点击"新增工作"开始吧～</p>
     </div>
 
-    <!-- 新增弹窗：删除了状态下拉 -->
+    <!-- 新增弹窗 -->
     <div id="modalMask" class="modal-mask" style="display:none;">
       <div class="modal">
         <h2 id="modalTitle">新增工作</h2>
@@ -88,6 +87,9 @@
           <label>工作内容 *
             <textarea id="fTitle" rows="3" required></textarea>
           </label>
+          <div style="display:flex; justify-content:flex-end; margin-top:-8px; margin-bottom:8px;">
+            <button type="button" id="btnAiPolishForm" class="btn ai-btn">✨ AI 润色</button>
+          </div>
           <label>工作类型<select id="fCategory"></select></label>
           <label>紧急程度<select id="fPriority"></select></label>
           <label>进度<select id="fProgress"></select></label>
@@ -101,7 +103,7 @@
       </div>
     </div>
 
-    <!-- 管理弹窗：删除了状态管理Tab -->
+    <!-- 管理弹窗 -->
     <div id="manageModalMask" class="modal-mask" style="display:none;">
       <div class="modal">
         <h2>管理选项</h2>
@@ -109,14 +111,42 @@
           <button class="mtab active" data-tab="category">工作类型</button>
           <button class="mtab" data-tab="priority">紧急程度</button>
           <button class="mtab" data-tab="progress">进度</button>
+          <button class="mtab" data-tab="ai">AI 设置</button>
         </div>
         <div id="manageList" class="cat-list"></div>
-        <div class="cat-add">
+        
+        <div id="aiSettingsArea" style="display:none;">
+          <p style="font-size:12px; color:#666; margin-bottom:10px;">填入你的 DeepSeek API Key（<code>sk-</code> 开头），仅保存在你本地浏览器中。</p>
+          <input type="password" id="apiKeyInput" placeholder="sk-..." style="width:100%; padding:8px; border:1px solid #ccc; border-radius:6px; margin-bottom:10px;" />
+          <button id="btnSaveApiKey" class="btn primary" style="width:100%;">保存 API Key</button>
+        </div>
+
+        <div class="cat-add" id="catAddArea">
           <input type="text" id="newItemInput" placeholder="输入新选项名称" />
           <button id="btnAddItem" class="btn primary">添加</button>
         </div>
         <div class="modal-actions">
           <button id="btnCloseManage" class="btn">关闭</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- AI 月度总结弹窗 -->
+    <div id="aiSummaryMask" class="modal-mask" style="display:none; z-index:200;">
+      <div class="modal" style="max-width: 600px;">
+        <h2>📊 AI 月度工作总结</h2>
+        <div style="display:flex; gap:10px; margin-bottom:15px;">
+          <select id="summaryMonth" style="flex:1; padding:8px; border-radius:6px; border:1px solid #ccc;"></select>
+          <button id="btnGenerateSummary" class="btn primary" style="flex:1;">开始生成</button>
+        </div>
+        <div id="summaryResultArea" style="display:none;">
+          <textarea id="summaryResult" rows="12" style="width:100%; padding:10px; border:1px solid #b8cdf5; border-radius:6px; background:#f9fafb; line-height:1.6; font-family:inherit;"></textarea>
+          <div style="display:flex; justify-content:flex-end; margin-top:10px;">
+            <button id="btnCopySummary" class="btn">一键复制</button>
+          </div>
+        </div>
+        <div class="modal-actions" style="margin-top:15px;">
+          <button id="btnCloseSummary" class="btn">关闭</button>
         </div>
       </div>
     </div>
