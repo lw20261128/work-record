@@ -122,7 +122,8 @@ async function initAttachDir() {
     const db = await openDB();
     const savedHandle = await getHandle(db, ATTACH_DIR_KEY);
     if (savedHandle) {
-      const permission = await savedHandle.queryPermission({ mode: 'readwrite' });
+      // 这里申请读取权限，用来展示原图
+      const permission = await savedHandle.queryPermission({ mode: 'read' });
       if (permission === 'granted') attachDirHandle = savedHandle;
     }
   } catch (e) { console.log(e); }
@@ -131,7 +132,7 @@ async function initAttachDir() {
 document.getElementById('btnBindAttachmentFolder').addEventListener('click', async () => {
   if (!window.showDirectoryPicker) { alert("浏览器不支持文件夹绑定。"); return; }
   try {
-    const dirHandle = await window.showDirectoryPicker();
+    const dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
     attachDirHandle = dirHandle;
     const db = await openDB();
     await setHandle(db, ATTACH_DIR_KEY, dirHandle);
@@ -173,8 +174,7 @@ async function handleFileInsert(file, isImage) {
 
 document.getElementById('btnAddImage').addEventListener('click', () => {
   const input = document.createElement('input');
-  input.type = 'file';
-  input.accept = 'image/*';
+  input.type = 'file'; input.accept = 'image/*';
   input.onchange = (e) => { if (e.target.files[0]) handleFileInsert(e.target.files[0], true); };
   input.click();
 });
@@ -196,10 +196,7 @@ function renderAttachmentList() {
     </div>
   `).join('');
   list.querySelectorAll('[data-del-attach]').forEach(btn => {
-    btn.onclick = () => {
-      currentAttachments.splice(parseInt(btn.dataset.attDel), 1);
-      renderAttachmentList();
-    };
+    btn.onclick = () => { currentAttachments.splice(parseInt(btn.dataset.attDel), 1); renderAttachmentList(); };
   });
 }
 
@@ -230,9 +227,7 @@ function autoGrow(el) {
 }
 function firstOf(arr) { return arr && arr.length ? arr[0] : ''; }
 function fillSelect(el, list, selected) {
-  el.innerHTML = list.map(o =>
-    `<option value="${escapeHtml(o)}"${o === selected ? ' selected' : ''}>${escapeHtml(o)}</option>`
-  ).join('');
+  el.innerHTML = list.map(o => `<option value="${escapeHtml(o)}"${o === selected ? ' selected' : ''}>${escapeHtml(o)}</option>`).join('');
 }
 
 function dueEndTime(due) {
@@ -250,6 +245,26 @@ function dueState(r) {
   if (diff <= 24 * 3600 * 1000) return 'soon';
   return '';
 }
+
+/* ================= 核心：打开附件 ================= */
+async function openLocalAttachment(fileName) {
+  if (!attachDirHandle) { alert("未绑定附件库，无法读取文件！请重新绑定。"); return; }
+  try {
+    // 如果浏览器休眠了权限，重新申请一下
+    const permission = await attachDirHandle.queryPermission({ mode: 'read' });
+    if (permission !== 'granted') {
+      await attachDirHandle.requestPermission({ mode: 'read' });
+    }
+    const fileHandle = await attachDirHandle.getFileHandle(fileName);
+    const file = await fileHandle.getFile();
+    const fileURL = URL.createObjectURL(file);
+    window.open(fileURL, '_blank');
+  } catch (e) {
+    alert("读取文件失败，可能是源文件已被移动或删除。" + e.message);
+  }
+}
+// 绑定到全局
+window.handleThumbClick = openLocalAttachment;
 
 /* ================= AI 功能 ================= */
 async function callDeepSeek(promptText) {
@@ -308,9 +323,7 @@ document.getElementById('btnGenerateSummary').addEventListener('click', async ()
   const btn = document.getElementById('btnGenerateSummary');
   btn.textContent = "生成中..."; btn.disabled = true;
   document.getElementById('summaryResultArea').style.display = 'block';
-  try {
-    document.getElementById('summaryResult').value = await callDeepSeek(prompt);
-  } catch (e) { document.getElementById('summaryResult').value = e.message; }
+  try { document.getElementById('summaryResult').value = await callDeepSeek(prompt); } catch (e) { document.getElementById('summaryResult').value = e.message; }
   btn.textContent = "开始生成"; btn.disabled = false;
 });
 document.getElementById('btnCopySummary').addEventListener('click', () => {
@@ -335,11 +348,9 @@ function renderCalendar() {
 function checkDailyReminder() {
   const today = todayStr();
   if (localStorage.getItem(LAST_LOGIN_KEY) === today) return;
-  
   const dueTasks = records.filter(r => {
     if (r.progress === '已完成' || !r.due) return false;
-    const d = String(r.due).slice(0, 10);
-    return d <= today; 
+    return String(r.due).slice(0, 10) <= today; 
   });
 
   if (dueTasks.length > 0) {
@@ -423,12 +434,14 @@ function renderSubtasksEdit(r) {
   return `<div class="subtask-box"><div class="subtask-list open" id="edit_st_${r.id}">${rows}</div><button class="btn" data-stadd="${r.id}" style="margin-top:6px;padding:3px 10px;font-size:12px;">+ 添加子任务</button></div>`;
 }
 
-/* 这里是渲染表格中附件的关键函数 */
+/* 渲染展示态的附件，并绑定点击事件 */
 function renderAttachmentsView(r) {
   const atts = r.attachments || [];
   if (!atts.length) return '';
-  const imgs = atts.filter(a => a.isImage).map(a => `<img src="${a.base64}" class="table-thumb" title="点击查看原图" onclick="window.open(this.src)">`).join('');
-  const files = atts.filter(a => !a.isImage).map(a => `<span class="table-file-tag">📎 ${escapeHtml(a.originalName)}</span>`).join('');
+  // 图片点击直接调用 openLocalAttachment
+  const imgs = atts.filter(a => a.isImage).map(a => `<img src="${a.base64}" class="table-thumb" title="点击查看原图" onclick="window.handleThumbClick('${a.name}')">`).join('');
+  // 文件标签点击也调用 openLocalAttachment
+  const files = atts.filter(a => !a.isImage).map(a => `<span class="table-file-tag" style="cursor:pointer;" title="点击打开文件" onclick="window.handleThumbClick('${a.name}')">📎 ${escapeHtml(a.originalName)}</span>`).join('');
   return `<div class="table-attachments">${imgs}${files}</div>`;
 }
 
