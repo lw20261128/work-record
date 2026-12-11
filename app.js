@@ -122,7 +122,7 @@ async function initAttachDir() {
     const db = await openDB();
     const savedHandle = await getHandle(db, ATTACH_DIR_KEY);
     if (savedHandle) {
-      const permission = await savedHandle.queryPermission({ mode: 'read' });
+      const permission = await savedHandle.queryPermission({ mode: 'readwrite' });
       if (permission === 'granted') {
         attachDirHandle = savedHandle;
         document.getElementById('btnOpenAttachFolder').style.display = 'inline-block';
@@ -146,7 +146,6 @@ document.getElementById('btnBindAttachmentFolder').addEventListener('click', asy
 document.getElementById('btnOpenAttachFolder').addEventListener('click', async () => {
   if (!attachDirHandle) { alert("请先在新增弹窗里绑定附件库！"); return; }
   try {
-    // 浏览器会直接弹出一个文件夹选择器，定位到你绑定的位置
     await window.showDirectoryPicker({ startIn: attachDirHandle }); 
   } catch (e) { console.log("用户取消或报错", e); }
 });
@@ -161,11 +160,23 @@ async function handleFileInsert(file, isImage) {
   const newName = `${timestamp}_${file.name}`;
 
   try {
+    // 【核心修复】：写入前强制检查权限，防止浏览器偷偷拦截
+    const permission = await attachDirHandle.queryPermission({ mode: 'readwrite' });
+    if (permission !== 'granted') {
+      const request = await attachDirHandle.requestPermission({ mode: 'readwrite' });
+      if (request !== 'granted') {
+        alert("未获得文件夹写入权限，文件未保存！请重新点击【绑定附件库】。");
+        return;
+      }
+    }
+
+    // 真正写入本地文件夹
     const newFileHandle = await attachDirHandle.getFileHandle(newName, { create: true });
     const writable = await newFileHandle.createWritable();
     await writable.write(file);
     await writable.close();
 
+    // 写入成功后，转Base64用于网页展示
     const reader = new FileReader();
     reader.onload = (e) => {
       currentAttachments.push({
