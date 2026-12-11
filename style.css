@@ -161,7 +161,6 @@ td.editing-remark { min-width: 250px; white-space: normal; }
 .cat-add { display: flex; gap: 8px; }
 .cat-add input { flex: 1; padding: 7px 10px; border: 1px solid #d0d5dd; border-radius: 6px; font-size: 13px; }
 
-/* 附件区域样式 */
 .attachment-section { margin: 15px 0; padding: 12px; background: #f9fafb; border: 1px solid #eaecf0; border-radius: 8px; }
 .attachment-list { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
 .attachment-item { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 70px; height: 70px; background: #fff; border: 1px solid #d0d5dd; border-radius: 6px; overflow: hidden; font-size: 11px; color: #666; text-align: center; padding: 4px; }
@@ -170,13 +169,11 @@ td.editing-remark { min-width: 250px; white-space: normal; }
 .attachment-item .file-name { width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .attachment-item .btn-del-attach { position: absolute; top: 2px; right: 2px; background: rgba(255,255,255,0.8); border: none; color: #d92d20; font-size: 14px; cursor: pointer; padding: 0 4px; border-radius: 4px; }
 
-/* 表格中的附件缩略图展示 */
 .table-attachments { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .table-thumb { width: 40px; height: 40px; object-fit: cover; border-radius: 4px; border: 1px solid #d0d5dd; cursor: pointer; transition: transform 0.2s; }
 .table-thumb:hover { transform: scale(1.5); z-index: 10; position: relative; }
 .table-file-tag { font-size: 11px; background: #f2f4f7; color: #475467; padding: 2px 6px; border-radius: 4px; border: 1px solid #d0d5dd; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
 
-/* 每日提醒弹窗内的小表格样式 */
 .reminder-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .reminder-table th, .reminder-table td { padding: 8px; text-align: left; border-bottom: 1px solid #eee; }
 .reminder-table th { background: #f9fafb; color: #555; }

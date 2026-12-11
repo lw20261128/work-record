@@ -122,9 +122,11 @@ async function initAttachDir() {
     const db = await openDB();
     const savedHandle = await getHandle(db, ATTACH_DIR_KEY);
     if (savedHandle) {
-      // 这里申请读取权限，用来展示原图
       const permission = await savedHandle.queryPermission({ mode: 'read' });
-      if (permission === 'granted') attachDirHandle = savedHandle;
+      if (permission === 'granted') {
+        attachDirHandle = savedHandle;
+        document.getElementById('btnOpenAttachFolder').style.display = 'inline-block';
+      }
     }
   } catch (e) { console.log(e); }
 }
@@ -136,8 +138,17 @@ document.getElementById('btnBindAttachmentFolder').addEventListener('click', asy
     attachDirHandle = dirHandle;
     const db = await openDB();
     await setHandle(db, ATTACH_DIR_KEY, dirHandle);
+    document.getElementById('btnOpenAttachFolder').style.display = 'inline-block';
     alert("附件库绑定成功！");
   } catch (err) { console.log(err); }
+});
+
+document.getElementById('btnOpenAttachFolder').addEventListener('click', async () => {
+  if (!attachDirHandle) { alert("请先在新增弹窗里绑定附件库！"); return; }
+  try {
+    // 浏览器会直接弹出一个文件夹选择器，定位到你绑定的位置
+    await window.showDirectoryPicker({ startIn: attachDirHandle }); 
+  } catch (e) { console.log("用户取消或报错", e); }
 });
 
 async function handleFileInsert(file, isImage) {
@@ -248,22 +259,13 @@ function dueState(r) {
 
 /* ================= 核心：打开附件 ================= */
 async function openLocalAttachment(fileName) {
-  if (!attachDirHandle) { alert("未绑定附件库，无法读取文件！请重新绑定。"); return; }
   try {
-    // 如果浏览器休眠了权限，重新申请一下
-    const permission = await attachDirHandle.queryPermission({ mode: 'read' });
-    if (permission !== 'granted') {
-      await attachDirHandle.requestPermission({ mode: 'read' });
-    }
-    const fileHandle = await attachDirHandle.getFileHandle(fileName);
-    const file = await fileHandle.getFile();
-    const fileURL = URL.createObjectURL(file);
-    window.open(fileURL, '_blank');
-  } catch (e) {
-    alert("读取文件失败，可能是源文件已被移动或删除。" + e.message);
+    await navigator.clipboard.writeText(fileName);
+    alert(`文件名已复制：\n${fileName}\n\n请点击网页右上角的【📁 打开附件库】按钮，在搜索框粘贴（Ctrl+V）即可快速找到文件。`);
+  } catch (err) {
+    alert("复制文件名失败，请前往附件库手动寻找。");
   }
 }
-// 绑定到全局
 window.handleThumbClick = openLocalAttachment;
 
 /* ================= AI 功能 ================= */
@@ -434,14 +436,11 @@ function renderSubtasksEdit(r) {
   return `<div class="subtask-box"><div class="subtask-list open" id="edit_st_${r.id}">${rows}</div><button class="btn" data-stadd="${r.id}" style="margin-top:6px;padding:3px 10px;font-size:12px;">+ 添加子任务</button></div>`;
 }
 
-/* 渲染展示态的附件，并绑定点击事件 */
 function renderAttachmentsView(r) {
   const atts = r.attachments || [];
   if (!atts.length) return '';
-  // 图片点击直接调用 openLocalAttachment
-  const imgs = atts.filter(a => a.isImage).map(a => `<img src="${a.base64}" class="table-thumb" title="点击查看原图" onclick="window.handleThumbClick('${a.name}')">`).join('');
-  // 文件标签点击也调用 openLocalAttachment
-  const files = atts.filter(a => !a.isImage).map(a => `<span class="table-file-tag" style="cursor:pointer;" title="点击打开文件" onclick="window.handleThumbClick('${a.name}')">📎 ${escapeHtml(a.originalName)}</span>`).join('');
+  const imgs = atts.filter(a => a.isImage).map(a => `<img src="${a.base64}" class="table-thumb" title="点击复制文件名" onclick="window.handleThumbClick('${a.name}')">`).join('');
+  const files = atts.filter(a => !a.isImage).map(a => `<span class="table-file-tag" style="cursor:pointer;" title="点击复制文件名" onclick="window.handleThumbClick('${a.name}')">📎 ${escapeHtml(a.originalName)}</span>`).join('');
   return `<div class="table-attachments">${imgs}${files}</div>`;
 }
 

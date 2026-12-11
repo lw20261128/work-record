@@ -17,6 +17,8 @@
         <button id="btnExportExcel" class="btn">导出 Excel</button>
         <button id="btnExportJson" class="btn">绑定自动保存</button>
         <button id="btnImportJson" class="btn">导入数据</button>
+        <!-- 新增：右上角打开附件库按钮 -->
+        <button id="btnOpenAttachFolder" class="btn" style="display:none; background:#f3e8ff; color:#9333ea; border-color:#d8b4fe;">📁 打开附件库</button>
         <button id="btnManage" class="btn">管理</button>
         <input type="file" id="importFile" accept=".json" style="display: none;" />
       </div>
@@ -38,7 +40,6 @@
       <div class="cal-tip" id="calTip">当前显示：全部工作事项</div>
     </section>
 
-    <!-- 筛选栏：增加了超期快捷筛选 -->
     <section class="filters">
       <input id="searchInput" type="text" placeholder="搜索工作内容/备注…" />
       <select id="filterAlert">
