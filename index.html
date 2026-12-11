@@ -38,8 +38,14 @@
       <div class="cal-tip" id="calTip">当前显示：全部工作事项</div>
     </section>
 
+    <!-- 筛选栏：增加了超期快捷筛选 -->
     <section class="filters">
       <input id="searchInput" type="text" placeholder="搜索工作内容/备注…" />
+      <select id="filterAlert">
+        <option value="">全部任务</option>
+        <option value="overdue">只看已逾期</option>
+        <option value="today">只看今日到期</option>
+      </select>
       <select id="filterProgress"><option value="">全部进度</option></select>
       <select id="filterPriority"><option value="">全部紧急程度</option></select>
       <select id="filterCategory"><option value="">全部工作类型</option></select>
@@ -95,6 +101,20 @@
           <label>进度<select id="fProgress"></select></label>
           <label>工作完成时限<input type="date" id="fDue" /></label>
           <label>备注<textarea id="fRemark" rows="3"></textarea></label>
+          
+          <!-- 附件区域 -->
+          <div class="attachment-section">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+              <span style="font-size:13px; font-weight:600; color:#444;">附件管理</span>
+              <button type="button" id="btnBindAttachmentFolder" class="btn ai-btn" style="font-size:12px; padding:2px 8px;">📁 绑定附件库</button>
+            </div>
+            <div id="attachmentList" class="attachment-list"></div>
+            <div style="display:flex; gap:10px; margin-top:10px;">
+              <button type="button" id="btnAddImage" class="btn" style="flex:1; font-size:12px;">🖼️ 插入图片</button>
+              <button type="button" id="btnAddFile" class="btn" style="flex:1; font-size:12px;">📎 插入文件</button>
+            </div>
+          </div>
+
           <div class="modal-actions">
             <button type="button" id="btnCancel" class="btn">取消</button>
             <button type="submit" class="btn primary">保存</button>
@@ -150,6 +170,19 @@
         </div>
       </div>
     </div>
+
+    <!-- 每日提醒弹窗 -->
+    <div id="dailyReminderMask" class="modal-mask" style="display:none; z-index:250;">
+      <div class="modal" style="max-width: 650px;">
+        <h2>⚠️ 今日工作提醒</h2>
+        <p style="font-size:13px; color:#666; margin-bottom:15px;">以下任务已逾期或今日到期，请重点关注：</p>
+        <div id="dailyReminderList" style="max-height: 400px; overflow-y:auto;"></div>
+        <div class="modal-actions" style="margin-top:15px;">
+          <button id="btnCloseReminder" class="btn primary">我知道了</button>
+        </div>
+      </div>
+    </div>
+
   </div>
   <script src="app.js"></script>
 </body>
