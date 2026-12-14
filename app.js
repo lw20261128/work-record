@@ -6,6 +6,11 @@ const ATTACH_DIR_KEY = 'work_attach_dir_handle';
 const API_KEY_STORAGE = 'work_deepseek_api_key';
 const LAST_LOGIN_KEY = 'work_last_login_date';
 
+const DEFAULT_PROMPTS = {
+  polish: "你是一个职场助理。请把下面这段口语化的工作记录，润色成正式的、书面化的工作汇报语言，保持原意，直接输出润色后的文字，不要任何多余的解释：\n\n",
+  summary: "你是一个专业的职场汇报助手。请根据以下按类型分组的数据，写一份月度总结。格式如下：\n【X月 工作分类汇报】\n1. [工作类型]\n* [核心成果]：...\n* [遗留问题]：...\n【下一步计划】\n* ...\n直接输出结果不要废话。数据：\n"
+};
+
 const DEFAULT_OPTIONS = {
   category: ['以旧换新', '资金划付', '审计', '费用结算', '项目开发', '直连平台'],
   priority: ['紧急', '一般', '长期'],
@@ -25,6 +30,14 @@ let editingId = null;
 let manageTab = 'category';
 let selectedIds = new Set();
 let summaryFilterActive = false;
+
+// 提示词获取
+function getPrompt(type) {
+  return localStorage.getItem(`work_prompt_${type}`) || DEFAULT_PROMPTS[type];
+}
+function savePrompt(type, text) {
+  localStorage.setItem(`work_prompt_${type}`, text);
+}
 
 function loadOptions() {
   try {
@@ -122,6 +135,7 @@ async function initAttachDir() {
     const db = await openDB();
     const savedHandle = await getHandle(db, ATTACH_DIR_KEY);
     if (savedHandle) {
+      // 这里申请读取权限，用来展示原图
       const permission = await savedHandle.queryPermission({ mode: 'readwrite' });
       if (permission === 'granted') {
         attachDirHandle = savedHandle;
@@ -139,7 +153,7 @@ document.getElementById('btnBindAttachmentFolder').addEventListener('click', asy
     const db = await openDB();
     await setHandle(db, ATTACH_DIR_KEY, dirHandle);
     document.getElementById('btnOpenAttachFolder').style.display = 'inline-block';
-    alert("附件库绑定成功！");
+    alert("附件库绑定成功！\n\n注意：为防浏览器静默拦截，现在的模式是【你手动把文件放进这个文件夹，网页只记录文件名】。");
   } catch (err) { console.log(err); }
 });
 
@@ -150,53 +164,20 @@ document.getElementById('btnOpenAttachFolder').addEventListener('click', async (
   } catch (e) { console.log("用户取消或报错", e); }
 });
 
+// 【重构】放弃自动写入，只记录文件名，图片生成 Base64 供预览
 async function handleFileInsert(file, isImage) {
-  if (!attachDirHandle) {
-    alert("请先点击上方的【绑定附件库】按钮，选择一个本地文件夹来存放文件！");
-    return;
-  }
-
-  // 【核心修复】：强制弹出授权，必须用户点头才往下走
-  try {
-    const permission = await attachDirHandle.queryPermission({ mode: 'readwrite' });
-    if (permission !== 'granted') {
-      const req = await attachDirHandle.requestPermission({ mode: 'readwrite' });
-      if (req !== 'granted') {
-        alert("您拒绝了文件写入权限，附件无法保存。");
-        return;
-      }
-    }
-  } catch(e) {
-    alert("授权检查失败：" + e.message); return;
-  }
-
-  const now = new Date();
-  const timestamp = `${now.getFullYear()}${pad(now.getMonth()+1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-  const newName = `${timestamp}_${file.name}`;
-
-  try {
-    // 真正写入本地文件夹
-    const newFileHandle = await attachDirHandle.getFileHandle(newName, { create: true });
-    const writable = await newFileHandle.createWritable();
-    await writable.write(file);
-    await writable.close();
-
-    // 写入成功后，转Base64用于网页展示
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      currentAttachments.push({
-        name: newName,
-        originalName: file.name,
-        isImage: isImage,
-        base64: isImage ? e.target.result : '' 
-      });
-      renderAttachmentList();
-    };
-    if (isImage) reader.readAsDataURL(file);
-    else reader.onload(); 
-  } catch (err) {
-    alert("写入文件库失败：" + err.message);
-  }
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    currentAttachments.push({
+      name: file.name, // 直接用原文件名，方便你去文件夹搜
+      originalName: file.name,
+      isImage: isImage,
+      base64: isImage ? e.target.result : '' // 图片给预览，文件存空
+    });
+    renderAttachmentList();
+  };
+  if (isImage) reader.readAsDataURL(file);
+  else reader.onload(); 
 }
 
 document.getElementById('btnAddImage').addEventListener('click', () => {
@@ -305,7 +286,8 @@ document.getElementById('btnAiPolishForm').addEventListener('click', async () =>
   const btn = document.getElementById('btnAiPolishForm');
   btn.textContent = "处理中..."; btn.disabled = true;
   try {
-    const result = await callDeepSeek(`你是一个职场助理。请把下面这段口语化的工作记录润色成正式的书面语，直接输出结果不要废话：\n\n${text}`);
+    const promptPrefix = getPrompt('polish');
+    const result = await callDeepSeek(`${promptPrefix}\n\n${text}`);
     titleEl.value = result;
   } catch (e) { alert(e.message); } finally { btn.textContent = "✨ AI 润色"; btn.disabled = false; }
 });
@@ -329,14 +311,10 @@ document.getElementById('btnGenerateSummary').addEventListener('click', async ()
     if (!grouped[cat]) grouped[cat] = [];
     grouped[cat].push({ 内容: r.title, 进度: r.progress, 备注: r.remark, 子任务: (r.subtasks||[]).map(s => (s.done?'已':'未') + s.text).join('；') });
   });
-  const prompt = `你是一个职场汇报助手。请根据以下按类型分组的数据，写一份月度总结。格式如下：
-【${targetMonth.replace('-', '年')}月 工作分类汇报】
-1. [工作类型]
-* [核心成果]：...
-* [遗留问题]：...
-【下一步计划】
-* ...
-直接输出结果不要废话。数据：\n${JSON.stringify(grouped)}`;
+  
+  // 替换提示词中的 X月 占位符
+  let promptPrefix = getPrompt('summary').replace('X月', targetMonth.replace('-', '年'));
+  const prompt = `${promptPrefix}${JSON.stringify(grouped)}`;
   
   const btn = document.getElementById('btnGenerateSummary');
   btn.textContent = "生成中..."; btn.disabled = true;
@@ -661,26 +639,48 @@ workForm.onsubmit = e => {
   saveData(); modalMask.style.display = 'none'; renderCalendar(); render();
 };
 
-/* ================= 管理面板 ================= */
+/* ================= 管理面板与自定义提示词 ================= */
 const manageModalMask = document.getElementById('manageModalMask');
 const manageListEl = document.getElementById('manageList');
 
-function openManage() { manageTab = 'category'; renderManageTabs(); renderManageList(); manageModalMask.style.display = 'flex'; }
+function openManage() { 
+  manageTab = 'category'; 
+  renderManageTabs(); 
+  renderManageList(); 
+  manageModalMask.style.display = 'flex'; 
+}
 function renderManageTabs() {
   document.querySelectorAll('.mtab').forEach(btn => btn.classList.toggle('active', btn.dataset.tab === manageTab));
+  
   const isAi = manageTab === 'ai';
-  manageListEl.style.display = isAi ? 'none' : 'block';
-  document.getElementById('catAddArea').style.display = isAi ? 'none' : 'flex';
+  const isPrompt = manageTab === 'prompt';
+  
+  manageListEl.style.display = (isAi || isPrompt) ? 'none' : 'block';
+  document.getElementById('catAddArea').style.display = (isAi || isPrompt) ? 'none' : 'flex';
   document.getElementById('aiSettingsArea').style.display = isAi ? 'block' : 'none';
-  if (isAi) document.getElementById('apiKeyInput').value = localStorage.getItem(API_KEY_STORAGE) || '';
+  document.getElementById('promptSettingsArea').style.display = isPrompt ? 'block' : 'none';
+  
+  if (isAi) {
+    document.getElementById('apiKeyInput').value = localStorage.getItem(API_KEY_STORAGE) || '';
+  }
+  if (isPrompt) {
+    document.getElementById('promptPolish').value = getPrompt('polish');
+    document.getElementById('promptSummary').value = getPrompt('summary');
+  }
 }
 document.getElementById('manageTabs').addEventListener('click', e => {
   const btn = e.target.closest('.mtab'); if (!btn) return;
   manageTab = btn.dataset.tab; renderManageTabs(); renderManageList();
 });
 document.getElementById('btnSaveApiKey').onclick = () => { localStorage.setItem(API_KEY_STORAGE, document.getElementById('apiKeyInput').value.trim()); alert("API Key 已保存！"); };
+document.getElementById('btnSavePrompts').onclick = () => {
+  savePrompt('polish', document.getElementById('promptPolish').value.trim());
+  savePrompt('summary', document.getElementById('promptSummary').value.trim());
+  alert("提示词已保存！以后 AI 将按照你的新指令工作。");
+};
+
 function renderManageList() {
-  if (manageTab === 'ai') return;
+  if (manageTab === 'ai' || manageTab === 'prompt') return;
   manageListEl.innerHTML = options[manageTab].map((item, idx) => `<div class="cat-item"><span>${escapeHtml(item)}</span><button data-del-idx="${idx}">删除</button></div>`).join('');
   manageListEl.querySelectorAll('button[data-del-idx]').forEach(b => {
     b.onclick = () => { if (confirm('确定删除？')) { options[manageTab].splice(parseInt(b.dataset.delIdx), 1); saveOptions(options); renderManageList(); renderCalendar(); render(); } };

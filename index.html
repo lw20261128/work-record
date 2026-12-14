@@ -17,7 +17,6 @@
         <button id="btnExportExcel" class="btn">导出 Excel</button>
         <button id="btnExportJson" class="btn">绑定自动保存</button>
         <button id="btnImportJson" class="btn">导入数据</button>
-        <!-- 新增：右上角打开附件库按钮 -->
         <button id="btnOpenAttachFolder" class="btn" style="display:none; background:#f3e8ff; color:#9333ea; border-color:#d8b4fe;">📁 打开附件库</button>
         <button id="btnManage" class="btn">管理</button>
         <input type="file" id="importFile" accept=".json" style="display: none;" />
@@ -114,6 +113,7 @@
               <button type="button" id="btnAddImage" class="btn" style="flex:1; font-size:12px;">🖼️ 插入图片</button>
               <button type="button" id="btnAddFile" class="btn" style="flex:1; font-size:12px;">📎 插入文件</button>
             </div>
+            <p style="font-size:11px; color:#999; margin-top:8px;">注：插入的文件仅记录文件名，请确保原文件已保存在你的附件库文件夹中。</p>
           </div>
 
           <div class="modal-actions">
@@ -133,13 +133,26 @@
           <button class="mtab" data-tab="priority">紧急程度</button>
           <button class="mtab" data-tab="progress">进度</button>
           <button class="mtab" data-tab="ai">AI 设置</button>
+          <button class="mtab" data-tab="prompt">AI 提示词</button>
         </div>
         <div id="manageList" class="cat-list"></div>
         
+        <!-- AI 设置区域 -->
         <div id="aiSettingsArea" style="display:none;">
           <p style="font-size:12px; color:#666; margin-bottom:10px;">填入你的 DeepSeek API Key（<code>sk-</code> 开头），仅保存在你本地浏览器中。</p>
           <input type="password" id="apiKeyInput" placeholder="sk-..." style="width:100%; padding:8px; border:1px solid #ccc; border-radius:6px; margin-bottom:10px;" />
           <button id="btnSaveApiKey" class="btn primary" style="width:100%;">保存 API Key</button>
+        </div>
+
+        <!-- AI 提示词区域 -->
+        <div id="promptSettingsArea" style="display:none;">
+          <label style="display:block; font-size:13px; margin-bottom:10px;">润色提示词：
+            <textarea id="promptPolish" rows="3" style="width:100%; margin-top:4px; padding:8px; border:1px solid #ccc; border-radius:6px;"></textarea>
+          </label>
+          <label style="display:block; font-size:13px; margin-bottom:10px;">月度总结提示词：
+            <textarea id="promptSummary" rows="4" style="width:100%; margin-top:4px; padding:8px; border:1px solid #ccc; border-radius:6px;"></textarea>
+          </label>
+          <button id="btnSavePrompts" class="btn primary" style="width:100%;">保存提示词</button>
         </div>
 
         <div class="cat-add" id="catAddArea">

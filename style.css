@@ -93,14 +93,32 @@ table {
   border-radius: 8px; overflow: hidden; min-width: 1080px;
   box-shadow: 0 1px 4px rgba(0,0,0,.04);
 }
-th, td {
-  padding: 14px 12px; text-align: left; border-bottom: 1px solid #f0f0f0;
-  white-space: nowrap; font-size: 13px; vertical-align: middle;
-}
-th { background: #fafbfc; font-weight: 600; color: #555; position: sticky; top: 0; border-bottom: 2px solid #eaecf0; }
 
-tbody tr:nth-child(even) { background-color: #fcfcfd; }
-tbody tr:hover { background-color: #f2f4f7; }
+/* ================= UI 视觉优化核心：留白、斑马线、极淡虚线 ================= */
+th, td {
+  padding: 14px 16px; /* 加大留白 */
+  text-align: left; 
+  font-size: 13px; 
+  vertical-align: middle;
+  border-right: 1px dashed #eaecf0; /* 极淡的竖向虚线 */
+}
+/* 去除最右侧多余的边框 */
+th:last-child, td:last-child { border-right: none; }
+
+th { 
+  background: #fafbfc; 
+  font-weight: 600; 
+  color: #555; 
+  position: sticky; 
+  top: 0; 
+  border-bottom: 2px solid #eaecf0; 
+  white-space: nowrap;
+}
+
+/* 加深斑马线 */
+tbody tr:nth-child(even) { background-color: #f8fafc; }
+tbody tr:hover { background-color: #f1f5f9; }
+/* ======================================================================== */
 
 td.title-cell { white-space: normal; min-width: 260px; max-width: 480px; }
 table tr:not(.editing) td:nth-child(2) { max-width: 96px; overflow: hidden; text-overflow: ellipsis; }
@@ -175,7 +193,7 @@ td.editing-remark { min-width: 250px; white-space: normal; }
 .table-file-tag { font-size: 11px; background: #f2f4f7; color: #475467; padding: 2px 6px; border-radius: 4px; border: 1px solid #d0d5dd; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
 
 .reminder-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.reminder-table th, .reminder-table td { padding: 8px; text-align: left; border-bottom: 1px solid #eee; }
+.reminder-table th, .reminder-table td { padding: 8px; text-align: left; border-bottom: 1px solid #eee; border-right: none; }
 .reminder-table th { background: #f9fafb; color: #555; }
 .reminder-actions { display: flex; gap: 6px; }
 .reminder-actions button { padding: 2px 6px; font-size: 12px; border-radius: 4px; border: 1px solid #d0d5dd; background: #fff; cursor: pointer; }
@@ -183,7 +201,7 @@ td.editing-remark { min-width: 250px; white-space: normal; }
 @media (max-width: 640px) {
   .topbar h1 { font-size: 16px; }
   .table-wrap { padding: 10px; }
-  th, td { padding: 8px 10px; }
+  th, td { padding: 10px 12px; }
   .calendar { padding: 10px; }
   .cal-btn { padding: 4px 10px; font-size: 12px; }
   .quick-add { padding: 8px 10px; }
