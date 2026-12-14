@@ -13,13 +13,8 @@
       <h1>工作记录表</h1>
       <div class="toolbar">
         <button id="btnAdd" class="btn primary">+ 新增工作</button>
-        <button id="btnMonthlySummary" class="btn" style="background: #f0f6ff; color: #2f6feb; border-color: #b8cdf5;">📊 AI 月度总结</button>
-        <button id="btnExportExcel" class="btn">导出 Excel</button>
-        <button id="btnExportJson" class="btn">绑定自动保存</button>
-        <button id="btnImportJson" class="btn">导入数据</button>
-        <button id="btnOpenAttachFolder" class="btn" style="display:none; background:#f3e8ff; color:#9333ea; border-color:#d8b4fe;">📁 打开附件库</button>
+        <button id="btnOpenAttachFolder" class="btn" style="display:none; background:#f3e8ff; color:#9333ea; border-color:#d8b4fe;">📁 打开附件文件夹</button>
         <button id="btnManage" class="btn">管理</button>
-        <input type="file" id="importFile" accept=".json" style="display: none;" />
       </div>
     </header>
 
@@ -33,8 +28,13 @@
 
     <section class="calendar">
       <div class="cal-month-row">
-        <span class="cal-label">月份</span>
+        <div class="year-selector">
+          <button id="btnYearPrev" class="cal-year-btn">◀</button>
+          <span id="calYearText">2026年</span>
+          <button id="btnYearNext" class="cal-year-btn">▶</button>
+        </div>
         <div class="cal-months" id="calMonths"></div>
+        <button id="btnBackToCurrent" class="btn" style="margin-left: auto; font-size:12px; padding:4px 8px; display:none;">📍 回到本月</button>
       </div>
       <div class="cal-tip" id="calTip">当前显示：全部工作事项</div>
     </section>
@@ -102,18 +102,16 @@
           <label>工作完成时限<input type="date" id="fDue" /></label>
           <label>备注<textarea id="fRemark" rows="3"></textarea></label>
           
-          <!-- 附件区域 -->
           <div class="attachment-section">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-              <span style="font-size:13px; font-weight:600; color:#444;">附件管理</span>
-              <button type="button" id="btnBindAttachmentFolder" class="btn ai-btn" style="font-size:12px; padding:2px 8px;">📁 绑定附件库</button>
+              <span style="font-size:13px; font-weight:600; color:#444;">附件记录（仅存文件名）</span>
             </div>
             <div id="attachmentList" class="attachment-list"></div>
             <div style="display:flex; gap:10px; margin-top:10px;">
               <button type="button" id="btnAddImage" class="btn" style="flex:1; font-size:12px;">🖼️ 插入图片</button>
               <button type="button" id="btnAddFile" class="btn" style="flex:1; font-size:12px;">📎 插入文件</button>
             </div>
-            <p style="font-size:11px; color:#999; margin-top:8px;">注：插入的文件仅记录文件名，请确保原文件已保存在你的附件库文件夹中。</p>
+            <p style="font-size:11px; color:#d92d20; margin-top:8px;">注：插入的文件仅记录文件名，请确保原文件已在你的本地文件夹中。</p>
           </div>
 
           <div class="modal-actions">
@@ -129,17 +127,18 @@
       <div class="modal">
         <h2>管理选项</h2>
         <div class="manage-tabs" id="manageTabs">
-          <button class="mtab active" data-tab="category">工作类型</button>
-          <button class="mtab" data-tab="priority">紧急程度</button>
+          <button class="mtab active" data-tab="category">类型</button>
+          <button class="mtab" data-tab="priority">紧急</button>
           <button class="mtab" data-tab="progress">进度</button>
+          <button class="mtab" data-tab="data">数据与备份</button>
           <button class="mtab" data-tab="ai">AI 设置</button>
-          <button class="mtab" data-tab="prompt">AI 提示词</button>
+          <button class="mtab" data-tab="prompt">提示词</button>
         </div>
         <div id="manageList" class="cat-list"></div>
         
         <!-- AI 设置区域 -->
         <div id="aiSettingsArea" style="display:none;">
-          <p style="font-size:12px; color:#666; margin-bottom:10px;">填入你的 DeepSeek API Key（<code>sk-</code> 开头），仅保存在你本地浏览器中。</p>
+          <p style="font-size:12px; color:#666; margin-bottom:10px;">填入 DeepSeek API Key（<code>sk-</code>开头）。</p>
           <input type="password" id="apiKeyInput" placeholder="sk-..." style="width:100%; padding:8px; border:1px solid #ccc; border-radius:6px; margin-bottom:10px;" />
           <button id="btnSaveApiKey" class="btn primary" style="width:100%;">保存 API Key</button>
         </div>
@@ -153,6 +152,17 @@
             <textarea id="promptSummary" rows="4" style="width:100%; margin-top:4px; padding:8px; border:1px solid #ccc; border-radius:6px;"></textarea>
           </label>
           <button id="btnSavePrompts" class="btn primary" style="width:100%;">保存提示词</button>
+        </div>
+
+        <!-- 数据与备份区域 -->
+        <div id="dataSettingsArea" style="display:none;">
+          <div style="display:flex; flex-direction:column; gap:10px;">
+            <button id="btnExportJson" class="btn">绑定自动保存（本地 .json）</button>
+            <button id="btnImportJson" class="btn">导入数据（合并去重）</button>
+            <input type="file" id="importFile" accept=".json" style="display: none;" />
+            <button id="btnExportExcel" class="btn">导出 Excel 表格</button>
+            <button id="btnMonthlySummary" class="btn ai-btn" style="padding:10px;">📊 生成 AI 月度总结</button>
+          </div>
         </div>
 
         <div class="cat-add" id="catAddArea">

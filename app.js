@@ -31,7 +31,6 @@ let manageTab = 'category';
 let selectedIds = new Set();
 let summaryFilterActive = false;
 
-// 提示词获取
 function getPrompt(type) {
   return localStorage.getItem(`work_prompt_${type}`) || DEFAULT_PROMPTS[type];
 }
@@ -39,12 +38,17 @@ function savePrompt(type, text) {
   localStorage.setItem(`work_prompt_${type}`, text);
 }
 
+// 强制覆盖旧版缓存
 function loadOptions() {
   try {
     const o = JSON.parse(localStorage.getItem(OPT_KEY));
-    if (o && Array.isArray(o.category) && Array.isArray(o.priority) && Array.isArray(o.progress)) return o;
+    if (o && Array.isArray(o.category) && o.category.includes('以旧换新')) {
+      return o;
+    }
     return JSON.parse(JSON.stringify(DEFAULT_OPTIONS));
-  } catch { return JSON.parse(JSON.stringify(DEFAULT_OPTIONS)); }
+  } catch { 
+    return JSON.parse(JSON.stringify(DEFAULT_OPTIONS)); 
+  }
 }
 function saveOptions(o) { localStorage.setItem(OPT_KEY, JSON.stringify(o)); }
 function loadFilters() {
@@ -93,21 +97,6 @@ async function initDataFile() {
   if (!records.length) records = JSON.parse(localStorage.getItem('work_records_v1')) || [];
 }
 
-document.getElementById('btnExportJson').addEventListener('click', async () => {
-  if (!window.showSaveFilePicker) { alert("请使用最新的 Edge 或 Chrome。"); return; }
-  try {
-    const handle = await window.showSaveFilePicker({
-      suggestedName: `我的工作记录.json`,
-      types: [{ description: 'JSON 数据文件', accept: {'application/json': ['.json']} }],
-    });
-    fileHandle = handle;
-    const db = await openDB();
-    await setHandle(db, FILE_HANDLE_KEY, handle);
-    await saveToFile();
-    alert("数据绑定成功！以后修改将自动保存。");
-  } catch (err) { console.log(err); }
-});
-
 async function saveToFile() {
   if (!fileHandle) return;
   try {
@@ -129,50 +118,40 @@ function saveData() {
   saveToFile();
 }
 
-/* ================= 附件专属文件库 ================= */
+/* ================= 附件专属路径记忆 ================= */
 async function initAttachDir() {
   try {
     const db = await openDB();
     const savedHandle = await getHandle(db, ATTACH_DIR_KEY);
     if (savedHandle) {
-      // 这里申请读取权限，用来展示原图
-      const permission = await savedHandle.queryPermission({ mode: 'readwrite' });
-      if (permission === 'granted') {
-        attachDirHandle = savedHandle;
-        document.getElementById('btnOpenAttachFolder').style.display = 'inline-block';
-      }
+      attachDirHandle = savedHandle;
+      document.getElementById('btnOpenAttachFolder').style.display = 'inline-block';
     }
   } catch (e) { console.log(e); }
 }
 
-document.getElementById('btnBindAttachmentFolder').addEventListener('click', async () => {
-  if (!window.showDirectoryPicker) { alert("浏览器不支持文件夹绑定。"); return; }
-  try {
-    const dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
-    attachDirHandle = dirHandle;
-    const db = await openDB();
-    await setHandle(db, ATTACH_DIR_KEY, dirHandle);
-    document.getElementById('btnOpenAttachFolder').style.display = 'inline-block';
-    alert("附件库绑定成功！\n\n注意：为防浏览器静默拦截，现在的模式是【你手动把文件放进这个文件夹，网页只记录文件名】。");
-  } catch (err) { console.log(err); }
-});
-
 document.getElementById('btnOpenAttachFolder').addEventListener('click', async () => {
-  if (!attachDirHandle) { alert("请先在新增弹窗里绑定附件库！"); return; }
+  if (!window.showDirectoryPicker) { alert("浏览器不支持。"); return; }
   try {
-    await window.showDirectoryPicker({ startIn: attachDirHandle }); 
+    if (!attachDirHandle) {
+      attachDirHandle = await window.showDirectoryPicker();
+      const db = await openDB();
+      await setHandle(db, ATTACH_DIR_KEY, attachDirHandle);
+      document.getElementById('btnOpenAttachFolder').style.display = 'inline-block';
+    } else {
+      await window.showDirectoryPicker({ startIn: attachDirHandle });
+    }
   } catch (e) { console.log("用户取消或报错", e); }
 });
 
-// 【重构】放弃自动写入，只记录文件名，图片生成 Base64 供预览
 async function handleFileInsert(file, isImage) {
   const reader = new FileReader();
   reader.onload = (e) => {
     currentAttachments.push({
-      name: file.name, // 直接用原文件名，方便你去文件夹搜
+      name: file.name,
       originalName: file.name,
       isImage: isImage,
-      base64: isImage ? e.target.result : '' // 图片给预览，文件存空
+      base64: isImage ? e.target.result : '' 
     });
     renderAttachmentList();
   };
@@ -254,11 +233,11 @@ function dueState(r) {
   return '';
 }
 
-/* ================= 核心：打开附件 ================= */
+/* ================= 核心：打开附件（复制名字） ================= */
 async function openLocalAttachment(fileName) {
   try {
     await navigator.clipboard.writeText(fileName);
-    alert(`文件名已复制：\n${fileName}\n\n请点击网页右上角的【📁 打开附件库】按钮，在搜索框粘贴（Ctrl+V）即可快速找到文件。`);
+    alert(`文件名已复制：\n${fileName}\n\n请点击网页右上角的【📁 打开附件文件夹】按钮，在搜索框粘贴（Ctrl+V）即可快速找到文件。`);
   } catch (err) {
     alert("复制文件名失败，请前往附件库手动寻找。");
   }
@@ -312,7 +291,6 @@ document.getElementById('btnGenerateSummary').addEventListener('click', async ()
     grouped[cat].push({ 内容: r.title, 进度: r.progress, 备注: r.remark, 子任务: (r.subtasks||[]).map(s => (s.done?'已':'未') + s.text).join('；') });
   });
   
-  // 替换提示词中的 X月 占位符
   let promptPrefix = getPrompt('summary').replace('X月', targetMonth.replace('-', '年'));
   const prompt = `${promptPrefix}${JSON.stringify(grouped)}`;
   
@@ -326,21 +304,46 @@ document.getElementById('btnCopySummary').addEventListener('click', () => {
   navigator.clipboard.writeText(document.getElementById('summaryResult').value).then(() => alert("已复制！"));
 });
 
-/* ================= 日历与每日提醒 ================= */
+/* ================= 日历与跨年切换 ================= */
 const calMonthsEl = document.getElementById('calMonths');
 const MONTH_NAMES = ['1月','2月','3月','4月','5月','6月','7月','8月','9月','10月','11月','12月'];
+
 function renderCalendar() {
+  const today = new Date();
+  const currentRealYear = today.getFullYear();
+  
+  document.getElementById('calYearText').textContent = `${calYear}年`;
+  // 控制回到本月按钮显示
+  document.getElementById('btnBackToCurrent').style.display = (calYear === currentRealYear && selMonth === today.getMonth()) || (calYear === currentRealYear && selMonth === null) ? 'none' : 'inline-block';
+
   calMonthsEl.innerHTML = '';
   MONTH_NAMES.forEach((name, idx) => {
     const btn = document.createElement('button');
-    btn.className = 'cal-btn' + (selMonth === idx ? ' active' : '');
+    btn.className = 'cal-btn';
     btn.textContent = name;
-    btn.onclick = () => { selMonth = (selMonth === idx) ? null : idx; persistFilters(); renderCalendar(); render(); };
+    if (calYear === currentRealYear && idx === today.getMonth()) btn.classList.add('today');
+    if (selMonth === idx) btn.classList.add('active');
+    btn.onclick = () => {
+      selMonth = (selMonth === idx) ? null : idx;
+      persistFilters(); renderCalendar(); render();
+    };
     calMonthsEl.appendChild(btn);
   });
-  document.getElementById('calTip').textContent = selMonth === null ? '当前显示：全部' : `当前显示：${selMonth+1}月`;
+  
+  document.getElementById('calTip').textContent = selMonth === null 
+    ? (calYear === currentRealYear ? '当前显示：全部工作事项' : `当前显示：${calYear}年全部工作事项`)
+    : `当前显示：${calYear}年${selMonth+1}月录入的工作`;
 }
 
+document.getElementById('btnYearPrev').onclick = () => { calYear--; selMonth = null; renderCalendar(); render(); };
+document.getElementById('btnYearNext').onclick = () => { calYear++; selMonth = null; renderCalendar(); render(); };
+document.getElementById('btnBackToCurrent').onclick = () => {
+  calYear = new Date().getFullYear();
+  selMonth = new Date().getMonth();
+  renderCalendar(); render();
+};
+
+/* ================= 每日提醒 ================= */
 function checkDailyReminder() {
   const today = todayStr();
   if (localStorage.getItem(LAST_LOGIN_KEY) === today) return;
@@ -450,6 +453,8 @@ function render() {
   let list = records.filter(r => {
     if (selMonth !== null) {
       if (!r.created.startsWith(`${calYear}-${pad(selMonth+1)}`)) return false;
+    } else {
+      if (!r.created.startsWith(`${calYear}-`)) return false; // 跨年查看
     }
     if (fAlert === 'overdue' && dueState(r) !== 'overdue') return false;
     if (fAlert === 'today' && String(r.due).slice(0,10) !== today) return false;
@@ -550,7 +555,6 @@ document.getElementById('btnBatchDel').onclick = () => { if (selectedIds.size &&
 document.getElementById('btnBatchClear').onclick = () => { selectedIds.clear(); tbody.querySelectorAll('input.row-check').forEach(cb => cb.checked = false); updateBatchBar(); };
 
 document.getElementById('btnAdd').onclick = () => openModal();
-document.getElementById('btnExportExcel').onclick = exportExcel;
 document.getElementById('btnManage').onclick = openManage;
 document.getElementById('btnQuickSave').onclick = quickSave;
 document.getElementById('quickInput').onkeydown = e => { if (e.key === 'Enter') quickSave(); };
@@ -639,7 +643,7 @@ workForm.onsubmit = e => {
   saveData(); modalMask.style.display = 'none'; renderCalendar(); render();
 };
 
-/* ================= 管理面板与自定义提示词 ================= */
+/* ================= 管理面板与数据同步 ================= */
 const manageModalMask = document.getElementById('manageModalMask');
 const manageListEl = document.getElementById('manageList');
 
@@ -654,15 +658,15 @@ function renderManageTabs() {
   
   const isAi = manageTab === 'ai';
   const isPrompt = manageTab === 'prompt';
+  const isData = manageTab === 'data';
   
-  manageListEl.style.display = (isAi || isPrompt) ? 'none' : 'block';
-  document.getElementById('catAddArea').style.display = (isAi || isPrompt) ? 'none' : 'flex';
+  manageListEl.style.display = (isAi || isPrompt || isData) ? 'none' : 'block';
+  document.getElementById('catAddArea').style.display = (isAi || isPrompt || isData) ? 'none' : 'flex';
   document.getElementById('aiSettingsArea').style.display = isAi ? 'block' : 'none';
   document.getElementById('promptSettingsArea').style.display = isPrompt ? 'block' : 'none';
+  document.getElementById('dataSettingsArea').style.display = isData ? 'block' : 'none';
   
-  if (isAi) {
-    document.getElementById('apiKeyInput').value = localStorage.getItem(API_KEY_STORAGE) || '';
-  }
+  if (isAi) document.getElementById('apiKeyInput').value = localStorage.getItem(API_KEY_STORAGE) || '';
   if (isPrompt) {
     document.getElementById('promptPolish').value = getPrompt('polish');
     document.getElementById('promptSummary').value = getPrompt('summary');
@@ -672,15 +676,83 @@ document.getElementById('manageTabs').addEventListener('click', e => {
   const btn = e.target.closest('.mtab'); if (!btn) return;
   manageTab = btn.dataset.tab; renderManageTabs(); renderManageList();
 });
+
 document.getElementById('btnSaveApiKey').onclick = () => { localStorage.setItem(API_KEY_STORAGE, document.getElementById('apiKeyInput').value.trim()); alert("API Key 已保存！"); };
 document.getElementById('btnSavePrompts').onclick = () => {
   savePrompt('polish', document.getElementById('promptPolish').value.trim());
   savePrompt('summary', document.getElementById('promptSummary').value.trim());
-  alert("提示词已保存！以后 AI 将按照你的新指令工作。");
+  alert("提示词已保存！");
+};
+
+/* ================= 数据与备份（合并去重） ================= */
+document.getElementById('btnExportJson').onclick = async () => {
+  if (!window.showSaveFilePicker) { alert("请使用最新的 Edge 或 Chrome。"); return; }
+  try {
+    const handle = await window.showSaveFilePicker({
+      suggestedName: `我的工作记录.json`,
+      types: [{ description: 'JSON 数据文件', accept: {'application/json': ['.json']} }],
+    });
+    fileHandle = handle;
+    const db = await openDB();
+    await setHandle(db, FILE_HANDLE_KEY, handle);
+    await saveToFile();
+    alert("数据绑定成功！以后修改将自动保存。");
+  } catch (err) { console.log(err); }
+};
+
+document.getElementById('btnImportJson').onclick = () => document.getElementById('importFile').click();
+document.getElementById('importFile').onchange = (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (event) => {
+    try {
+      const importedData = JSON.parse(event.target.result);
+      if (!Array.isArray(importedData)) { alert('数据格式不正确'); return; }
+      
+      // 合并去重逻辑
+      const existingIds = new Set(records.map(r => r.id));
+      let addedCount = 0;
+      
+      importedData.forEach(newRec => {
+        if (!existingIds.has(newRec.id)) {
+          records.push(newRec);
+          addedCount++;
+        }
+      });
+      
+      if (addedCount > 0) {
+        saveData();
+        renderCalendar();
+        fillAllFilterSelects();
+        render();
+        alert(`成功导入 ${addedCount} 条新数据！已跳过 ${importedData.length - addedCount} 条重复记录。`);
+      } else {
+        alert("未发现新数据（全部重复）。");
+      }
+    } catch (err) {
+      alert('文件解析失败：' + err.message);
+    }
+  };
+  reader.readAsText(file);
+  e.target.value = '';
+};
+
+document.getElementById('btnExportExcel').onclick = () => {
+  if (!records.length) { alert('无数据'); return; }
+  const rows = records.map(r => ({
+    '录入时间': fmt(r.created), '工作类型': r.category || '', '工作内容': r.title, '紧急程度': r.priority,
+    '进度': r.progress, '工作完成时限': fmt(r.due), '备注': r.remark || '',
+    '子任务': (r.subtasks||[]).map(s => `${s.done ? '✓' : '○'} ${s.text}`).join('; '),
+    '附件': (r.attachments||[]).map(a => a.name).join('; ')
+  }));
+  const ws = XLSX.utils.json_to_sheet(rows); const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, '工作记录');
+  XLSX.writeFile(wb, `工作记录_${todayStr()}.xlsx`);
 };
 
 function renderManageList() {
-  if (manageTab === 'ai' || manageTab === 'prompt') return;
+  if (manageTab === 'ai' || manageTab === 'prompt' || manageTab === 'data') return;
   manageListEl.innerHTML = options[manageTab].map((item, idx) => `<div class="cat-item"><span>${escapeHtml(item)}</span><button data-del-idx="${idx}">删除</button></div>`).join('');
   manageListEl.querySelectorAll('button[data-del-idx]').forEach(b => {
     b.onclick = () => { if (confirm('确定删除？')) { options[manageTab].splice(parseInt(b.dataset.delIdx), 1); saveOptions(options); renderManageList(); renderCalendar(); render(); } };
@@ -693,20 +765,6 @@ document.getElementById('btnAddItem').onclick = () => {
 };
 document.getElementById('btnCloseManage').onclick = () => manageModalMask.style.display = 'none';
 manageModalMask.addEventListener('click', e => { if (e.target === manageModalMask) manageModalMask.style.display = 'none'; });
-
-/* ================= 导出 Excel ================= */
-function exportExcel() {
-  if (!records.length) { alert('无数据'); return; }
-  const rows = records.map(r => ({
-    '录入时间': fmt(r.created), '工作类型': r.category || '', '工作内容': r.title, '紧急程度': r.priority,
-    '进度': r.progress, '工作完成时限': fmt(r.due), '备注': r.remark || '',
-    '子任务': (r.subtasks||[]).map(s => `${s.done ? '✓' : '○'} ${s.text}`).join('; '),
-    '附件': (r.attachments||[]).map(a => a.name).join('; ')
-  }));
-  const ws = XLSX.utils.json_to_sheet(rows); const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, '工作记录');
-  XLSX.writeFile(wb, `工作记录_${todayStr()}.xlsx`);
-}
 
 /* ================= 启动 ================= */
 Promise.all([initDataFile(), initAttachDir()]).then(() => {
