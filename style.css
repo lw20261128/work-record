@@ -57,19 +57,12 @@ body {
 
 /* ================= 日历与跨年选择 ================= */
 .calendar { background: #fff; border-bottom: 1px solid #e8e8e8; padding: 12px 18px; }
-.cal-month-row { 
-  display: flex; align-items: center; gap: 10px; 
-  /* 桌面端默认左右排列，移动端用 media 变为横向滑动 */
-}
+.cal-month-row { display: flex; align-items: center; gap: 10px; }
 .year-selector {
   display: flex; align-items: center; gap: 6px; 
-  font-size: 13px; font-weight: 600; color: #475467;
-  flex-shrink: 0;
+  font-size: 13px; font-weight: 600; color: #475467; flex-shrink: 0;
 }
-.cal-year-btn {
-  background: #f2f4f7; border: none; border-radius: 4px;
-  cursor: pointer; padding: 2px 6px; font-size: 12px;
-}
+.cal-year-btn { background: #f2f4f7; border: none; border-radius: 4px; cursor: pointer; padding: 2px 6px; font-size: 12px; }
 .cal-year-btn:hover { background: #e4e7ec; }
 
 .cal-months { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -101,50 +94,42 @@ body {
 }
 #batchCount { color: #2f6feb; font-weight: 600; }
 
+/* ================= 表格与视觉 ================= */
 .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; padding: 12px 18px; }
 table {
   width: 100%; border-collapse: collapse; background: #fff;
-  border-radius: 8px; overflow: hidden; min-width: 1080px;
+  border-radius: 8px; overflow: hidden; min-width: 1100px;
   box-shadow: 0 1px 4px rgba(0,0,0,.04);
 }
 
-/* ================= 视觉：斑马线与虚线 ================= */
 th, td {
-  padding: 16px 18px; 
-  text-align: left; 
-  font-size: 13px; 
-  vertical-align: middle;
+  padding: 14px 12px; text-align: left; font-size: 13px; vertical-align: middle;
   border-right: 1px dashed #d0d5dd; 
 }
 th:last-child, td:last-child { border-right: none; }
 
 th { 
-  background: #f2f4f7; 
-  font-weight: 600; 
-  color: #475467; 
-  position: sticky; 
-  top: 0; 
-  border-bottom: 2px solid #d0d5dd; 
-  white-space: nowrap;
+  background: #f2f4f7; font-weight: 600; color: #475467; 
+  position: sticky; top: 0; border-bottom: 2px solid #d0d5dd; white-space: nowrap;
 }
 
 tbody tr:nth-child(even) { background-color: #f8fafc; }
 tbody tr:hover { background-color: #eef2f6; }
 
 td.title-cell { white-space: normal; min-width: 260px; max-width: 480px; }
-table tr:not(.editing) td:nth-child(2) { max-width: 96px; overflow: hidden; text-overflow: ellipsis; }
-
 td.remark-cell {
-  white-space: normal; min-width: 200px; max-width: 300px;
+  white-space: normal; min-width: 100px; max-width: 120px;
   font-size: 12px; color: #475467; line-height: 1.5;
   max-height: 80px; overflow-y: auto; word-break: break-all;
 }
 
+/* 逾期/即将到期高亮 */
 tr.overdue { background: #fff6f5 !important; }
 tr.overdue td.title-cell::before { content: "⏰ "; }
 tr.soon { background: #fffbf0 !important; }
 tr.soon td.title-cell::before { content: "⏳ "; }
 
+/* 行内元素 */
 .subtask-box { margin-top: 6px; font-size: 12px; color: #475467; }
 .subtask-toggle { cursor: pointer; color: #2f6feb; user-select: none; display: inline-block; font-size: 12px; }
 .subtask-toggle:hover { text-decoration: underline; }
@@ -158,13 +143,14 @@ tr.soon td.title-cell::before { content: "⏳ "; }
 .tag.normal { background: #fffaeb; color: #b54708; }
 .tag.longterm { background: #ecfdf3; color: #067647; }
 
+/* 行内编辑 */
 tr.editing { background: #f5f8ff !important; }
 tr.editing td { vertical-align: top; }
 .inline-input { width: 100%; min-width: 80px; padding: 5px 7px; border: 1px solid #c6d4f0; border-radius: 5px; font-size: 13px; font-family: inherit; background: #fff; }
 .inline-input:focus { outline: none; border-color: #2f6feb; box-shadow: 0 0 0 2px rgba(47,111,235,.15); }
 td.editing-title { min-width: 380px; max-width: 560px; white-space: normal; }
 .inline-textarea { resize: vertical; min-height: 72px; line-height: 1.6; overflow: hidden; }
-td.editing-remark { min-width: 250px; white-space: normal; }
+td.editing-remark { min-width: 200px; white-space: normal; }
 
 .row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .row-actions button { padding: 3px 8px; font-size: 12px; border-radius: 5px; border: 1px solid #d0d5dd; background: #fff; cursor: pointer; }
@@ -214,20 +200,16 @@ td.editing-remark { min-width: 250px; white-space: normal; }
 @media (max-width: 640px) {
   .topbar h1 { font-size: 16px; }
   .table-wrap { padding: 10px; }
-  th, td { padding: 12px 10px; }
+  th, td { padding: 10px 8px; }
   
-  /* 手机端日历变为横向滑动单行 */
   .cal-month-row { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 8px; align-items: center; }
-  .cal-month-row::-webkit-scrollbar { display: none; } /* 隐藏滚动条 */
+  .cal-month-row::-webkit-scrollbar { display: none; }
   .cal-months { flex-wrap: nowrap; }
   
   .calendar { padding: 10px; }
   .cal-btn { padding: 4px 10px; font-size: 12px; }
   .quick-add { padding: 8px 10px; }
-  table { min-width: 760px; }
-  table th:nth-child(1), table td:nth-child(1),
-  table th:nth-child(2), table td:nth-child(2),
-  table th:nth-child(8), table tr:not(.editing) td:nth-child(8) { display: none; }
-  td.editing-title { min-width: 220px; max-width: 280px; }
-  td.title-cell { min-width: 180px; max-width: 240px; }
+  
+  /* 手机端不隐藏列，靠横向滑动 */
+  table { min-width: 1000px; }
 }
