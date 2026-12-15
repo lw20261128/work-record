@@ -288,6 +288,26 @@ document.getElementById('btnAiPolishForm').addEventListener('click', async () =>
   } catch (e) { alert(e.message); } finally { btn.textContent = "✨ AI 润色"; btn.disabled = false; }
 });
 
+// 【新增功能3】AI 备注智能总结
+document.getElementById('btnAiRemarkSummary')?.addEventListener('click', async () => {
+  const remarkEl = document.getElementById('fRemark');
+  const text = remarkEl.value.trim();
+  if (!text) { alert('请先填写备注内容'); return; }
+  if (!localStorage.getItem(API_KEY_STORAGE)) { alert('请先在【管理】->【AI 设置】填入 Key！'); return; }
+
+  const btn = document.getElementById('btnAiRemarkSummary');
+  btn.textContent = '总结中...'; btn.disabled = true;
+  const prompt = `你是一个职场助理。请把下面这段备注浓缩成一句话（不超过 40 字），保持原意，直接输出结果，不要任何解释：\n\n${text}`;
+  try {
+    const result = await callDeepSeek(prompt);
+    remarkEl.value = result;
+  } catch (e) {
+    alert('总结失败：' + e.message);
+  } finally {
+    btn.textContent = '✨ 总结备注'; btn.disabled = false;
+  }
+});
+
 // AI 月度总结
 const summaryMask = document.getElementById('aiSummaryMask');
 document.getElementById('btnMonthlySummary').addEventListener('click', () => {
@@ -308,13 +328,30 @@ document.getElementById('btnGenerateSummary').addEventListener('click', async ()
     if (!grouped[cat]) grouped[cat] = [];
     grouped[cat].push({ 内容: r.title, 进度: r.progress, 备注: r.remark, 子任务: (r.subtasks||[]).map(s => (s.done?'已':'未') + s.text).join('；') });
   });
-  
-  let promptPrefix = getPrompt('summary').replace('X月', targetMonth.replace('-', '年'));
-  let corpus = getPrompt('corpus');
-  if (corpus) promptPrefix += `\n\n【重要要求：请严格模仿以下我的历史汇报风格】：\n${corpus}\n\n`;
-  
-  const prompt = `${promptPrefix}数据：\n${JSON.stringify(grouped)}`;
-  
+
+  // 【新增功能4】个人范文库调用优化
+  const monthLabel = targetMonth.replace('-', '年') + '月';
+  let prompt = getPrompt('summary').replace('X月', monthLabel);
+  const corpus = getPrompt('corpus').trim();
+  const dataJson = JSON.stringify(grouped);
+
+  if (corpus) {
+    prompt = `你是一个专业的职场汇报助手。请严格模仿下面【范文】的语气、格式和行文风格，根据【当月数据】写一份 ${monthLabel} 的工作总结。
+
+【范文】
+${corpus}
+
+【当月数据】
+${dataJson}
+
+【明确指令】
+1. 语气、格式、段落结构必须模仿范文；
+2. 内容必须来自当月数据，不得编造；
+3. 直接输出总结正文，不要任何解释或前后缀。`;
+  } else {
+    prompt = `${prompt}\n\n数据：\n${dataJson}`;
+  }
+
   const btn = document.getElementById('btnGenerateSummary');
   btn.textContent = "生成中..."; btn.disabled = true;
   document.getElementById('summaryResultArea').style.display = 'block';
@@ -446,10 +483,17 @@ function renderSubtasksView(r) {
   const id = 'st_' + r.id;
   return `<div class="subtask-box"><span class="subtask-toggle" data-toggle="${id}">子任务 ${done}/${st.length} ▾</span><div class="subtask-list" id="${id}">${st.map(s => `<div class="subtask-item ${s.done ? 'done' : ''}"><input type="checkbox" data-stid="${s.id}" data-rid="${r.id}" ${s.done ? 'checked' : ''} /><span>${escapeHtml(s.text)}</span></div>`).join('')}</div></div>`;
 }
+// 【新增功能2】行内编辑态子任务区域增加 AI 拆解按钮
 function renderSubtasksEdit(r) {
   const st = r.subtasks || [];
   const rows = st.map(s => `<div class="subtask-item" data-strow="${s.id}"><input type="checkbox" class="st-done" ${s.done ? 'checked' : ''} /><input class="inline-input st-text" value="${escapeHtml(s.text)}" /><button class="btn danger" data-stdel="${s.id}" style="border:none;padding:2px 6px;">×</button></div>`).join('');
-  return `<div class="subtask-box"><div class="subtask-list open" id="edit_st_${r.id}">${rows}</div><button class="btn" data-stadd="${r.id}" style="margin-top:6px;padding:3px 10px;font-size:12px;">+ 添加子任务</button></div>`;
+  return `<div class="subtask-box">
+    <div class="subtask-list open" id="edit_st_${r.id}">${rows}</div>
+    <div style="margin-top:6px;display:flex;gap:6px;">
+      <button class="btn" data-stadd="${r.id}" style="padding:3px 10px;font-size:12px;">+ 添加子任务</button>
+      <button class="btn" data-stai="${r.id}" style="padding:3px 10px;font-size:12px;">✨ AI 拆解</button>
+    </div>
+  </div>`;
 }
 function renderAttachmentsView(r) {
   const atts = r.attachments || [];
@@ -589,6 +633,41 @@ tbody.addEventListener('click', e => {
   
   const addBtn = e.target.closest('[data-stadd]');
   if (addBtn) { const rec = records.find(r => r.id === addBtn.dataset.stadd); if (rec) { collectSubtasksFromEditingRow(rec); rec.subtasks.push({ id: uid(), text: '', done: false }); saveData(); render(); } return; }
+
+  // 【新增功能2】AI 拆解子任务
+  const aiBtn = e.target.closest('[data-stai]');
+  if (aiBtn) {
+    const rec = records.find(r => r.id === aiBtn.dataset.stai);
+    if (!rec) return;
+    const titleText = (tbody.querySelector('tr.editing [data-field="title"]')?.value || rec.title || '').trim();
+    if (!titleText) { alert('请先填写主任务标题'); return; }
+    if (!localStorage.getItem(API_KEY_STORAGE)) { alert('请先在【管理】->【AI 设置】填入 Key！'); return; }
+
+    aiBtn.textContent = '拆解中...'; aiBtn.disabled = true;
+    const prompt = `你是任务拆解助手。请把下面这个工作任务拆解成 3-5 个可执行的子任务，只返回严格的 JSON 数组（不要 markdown 代码块），格式：["子任务1","子任务2","子任务3"]。任务：${titleText}`;
+
+    callDeepSeek(prompt).then(res => {
+      const jsonStr = res.replace(/```json/g, '').replace(/```/g, '').trim();
+      const arr = JSON.parse(jsonStr);
+      if (!Array.isArray(arr) || !arr.length) throw new Error('返回格式有误');
+      collectSubtasksFromEditingRow(rec);
+      const existingTexts = new Set((rec.subtasks || []).map(s => s.text.trim()).filter(Boolean));
+      arr.forEach(t => {
+        const text = String(t).trim();
+        if (text && !existingTexts.has(text)) {
+          rec.subtasks.push({ id: uid(), text, done: false });
+          existingTexts.add(text);
+        }
+      });
+      saveData();
+      render();
+    }).catch(err => {
+      alert('AI 拆解失败：' + err.message);
+      aiBtn.textContent = '✨ AI 拆解'; aiBtn.disabled = false;
+    });
+    return;
+  }
+
   const delBtn = e.target.closest('[data-stdel]');
   if (delBtn) { const rec = records.find(r => r.id === editingId); if (rec) { collectSubtasksFromEditingRow(rec); rec.subtasks = rec.subtasks.filter(s => s.id !== delBtn.dataset.stdel); saveData(); render(); } return; }
 
@@ -656,22 +735,36 @@ workForm.onsubmit = e => {
   };
   if (!data.title) return;
 
-  // 静默查重逻辑（非阻塞）
-  const recentRecords = records.filter(r => r.title.includes(data.title.slice(0, 4)) || data.title.includes(r.title.slice(0, 4))).slice(0, 5);
-  if (recentRecords.length > 0) {
-    const checkPrompt = `你是查重助手。新任务是："${data.title}"。历史类似任务有：${recentRecords.map(r=>r.title).join('、')}。它们说的是同一件事吗？只回答“重复”或“不重复”。`;
-    callDeepSeek(checkPrompt).then(res => {
-      if (res.includes('重复') && !res.includes('不重复')) {
-        const bar = document.getElementById('summaryBar');
-        bar.style.display = 'block';
-        bar.innerHTML = `⚠️ 提示：这条新任务似乎与历史记录有重复，请检查。`;
-        setTimeout(() => { if (bar.innerHTML.includes('提示')) bar.style.display = 'none'; }, 5000);
-      }
-    }).catch(() => {});
-  }
-
   records.push({ id: uid(), ...data });
   saveData(); modalMask.style.display = 'none'; renderCalendar(); render();
+
+  // 【新增功能1】AI 静默查重（优化版）：保存后异步调用，不阻塞主流程
+  (function silentDupCheck(newTitle) {
+    if (!localStorage.getItem(API_KEY_STORAGE)) return; // 没配 Key 就跳过
+    const recent = records
+      .filter(r => r.title !== newTitle)
+      .slice(-10)
+      .map(r => r.title);
+    if (!recent.length) return;
+
+    const checkPrompt = `你是查重助手。新任务是："${newTitle}"。历史任务有：${recent.join('、')}。它们说的是同一件事吗？只回答"重复"或"不重复"。`;
+
+    callDeepSeek(checkPrompt).then(res => {
+      const isDup = res.includes('重复') && !res.includes('不重复');
+      if (!isDup) return;
+      const bar = document.getElementById('summaryBar');
+      bar.style.display = 'block';
+      bar.innerHTML = `⚠️ 提示：这条新任务似乎与历史记录有重复，请检查。`;
+      bar.onclick = null; // 避免误触筛选
+      clearTimeout(window.__dupTimer);
+      window.__dupTimer = setTimeout(() => {
+        if (bar.innerHTML.includes('提示')) {
+          bar.style.display = 'none';
+          bar.innerHTML = '';
+        }
+      }, 5000);
+    }).catch(() => {});
+  })(data.title);
 };
 
 /* ================= 管理面板 ================= */

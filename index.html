@@ -101,7 +101,12 @@
           <label>紧急程度<select id="fPriority"></select></label>
           <label>进度<select id="fProgress"></select></label>
           <label>工作完成时限<input type="date" id="fDue" /></label>
-          <label>备注<textarea id="fRemark" rows="3"></textarea></label>
+          <label>备注
+            <div style="display:flex; gap:6px; align-items:flex-start;">
+              <textarea id="fRemark" rows="3" style="flex:1; margin-top:5px;"></textarea>
+              <button type="button" id="btnAiRemarkSummary" class="btn ai-btn" style="margin-top:5px; white-space:nowrap; flex-shrink:0;">✨ 总结备注</button>
+            </div>
+          </label>
           
           <div class="attachment-section">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
