@@ -49,8 +49,9 @@
       <select id="filterProgress"><option value="">全部进度</option></select>
       <select id="filterPriority"><option value="">全部紧急程度</option></select>
       <select id="filterCategory"><option value="">全部工作类型</option></select>
-      <!-- 【待办3】已删除"按录入时间（新→旧/旧→新）"选项 -->
       <select id="sortBy">
+        <option value="created_desc">按录入时间（新→旧）</option>
+        <option value="created_asc">按录入时间（旧→新）</option>
         <option value="due_asc">按完成时限（近→远）</option>
         <option value="priority">按紧急程度</option>
       </select>
@@ -68,16 +69,14 @@
         <thead>
           <tr>
             <th style="width:36px;"><input type="checkbox" id="checkAll" /></th>
-            <th style="width:96px;">录入时间</th>
-            <th style="width:84px;">工作类型</th>
-            <!-- 【待办1】工作内容列不写宽度，吃掉剩余空间 -->
+            <th style="width:110px;">录入时间</th>
+            <th style="width:100px;">工作类型</th>
             <th>工作内容</th>
-            <th style="width:64px;">紧急程度</th>
-            <th style="width:64px;">进度</th>
-            <th style="width:96px;">工作完成时限</th>
-            <!-- 【待办1】备注列加宽到 160px -->
-            <th style="width:160px;">备注</th>
-            <th style="width:132px;">操作</th>
+            <th style="width:90px;">紧急程度</th>
+            <th style="width:90px;">进度</th>
+            <th style="width:110px;">工作完成时限</th>
+            <th style="width:120px;">备注</th>
+            <th style="width:160px;">操作</th>
           </tr>
         </thead>
         <tbody id="tableBody"></tbody>
@@ -102,12 +101,7 @@
           <label>紧急程度<select id="fPriority"></select></label>
           <label>进度<select id="fProgress"></select></label>
           <label>工作完成时限<input type="date" id="fDue" /></label>
-          <label>备注
-            <div style="display:flex; gap:6px; align-items:flex-start;">
-              <textarea id="fRemark" rows="3" style="flex:1; margin-top:5px;"></textarea>
-              <button type="button" id="btnAiRemarkSummary" class="btn ai-btn" style="margin-top:5px; white-space:nowrap; flex-shrink:0;">✨ 总结备注</button>
-            </div>
-          </label>
+          <label>备注<textarea id="fRemark" rows="3"></textarea></label>
           
           <div class="attachment-section">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">

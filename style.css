@@ -98,15 +98,12 @@ body {
 .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; padding: 12px 18px; }
 table {
   width: 100%; border-collapse: collapse; background: #fff;
-  border-radius: 8px; overflow: hidden;
-  table-layout: fixed;          /* 【待办1】固定列宽，短列不漂移 */
-  min-width: 860px;             /* 短列之和 732px + 内容列最小约 130px */
+  border-radius: 8px; overflow: hidden; min-width: 1100px;
   box-shadow: 0 1px 4px rgba(0,0,0,.04);
 }
 
 th, td {
-  padding: 12px 8px;            /* 收窄 padding，短列不浪费空间 */
-  text-align: left; font-size: 13px; vertical-align: middle;
+  padding: 14px 12px; text-align: left; font-size: 13px; vertical-align: middle;
   border-right: 1px dashed #d0d5dd; 
 }
 th:last-child, td:last-child { border-right: none; }
@@ -119,14 +116,9 @@ th {
 tbody tr:nth-child(even) { background-color: #f8fafc; }
 tbody tr:hover { background-color: #eef2f6; }
 
-/* 【待办1+待办4】工作内容列：宽度由 fixed 布局分配，这里只管换行 */
-td.title-cell {
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-/* 【待办1】备注列：宽度由 fixed 布局分配，保留换行与滚动 */
+td.title-cell { white-space: normal; min-width: 260px; max-width: 480px; }
 td.remark-cell {
-  white-space: pre-wrap;
+  white-space: normal; min-width: 100px; max-width: 120px;
   font-size: 12px; color: #475467; line-height: 1.5;
   max-height: 80px; overflow-y: auto; word-break: break-all;
 }
@@ -156,9 +148,9 @@ tr.editing { background: #f5f8ff !important; }
 tr.editing td { vertical-align: top; }
 .inline-input { width: 100%; min-width: 80px; padding: 5px 7px; border: 1px solid #c6d4f0; border-radius: 5px; font-size: 13px; font-family: inherit; background: #fff; }
 .inline-input:focus { outline: none; border-color: #2f6feb; box-shadow: 0 0 0 2px rgba(47,111,235,.15); }
-td.editing-title { white-space: normal; }
+td.editing-title { min-width: 380px; max-width: 560px; white-space: normal; }
 .inline-textarea { resize: vertical; min-height: 72px; line-height: 1.6; overflow: hidden; }
-td.editing-remark { white-space: normal; }
+td.editing-remark { min-width: 200px; white-space: normal; }
 
 .row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .row-actions button { padding: 3px 8px; font-size: 12px; border-radius: 5px; border: 1px solid #d0d5dd; background: #fff; cursor: pointer; }
@@ -219,5 +211,5 @@ td.editing-remark { white-space: normal; }
   .quick-add { padding: 8px 10px; }
   
   /* 手机端不隐藏列，靠横向滑动 */
-  table { min-width: 860px; }
+  table { min-width: 1000px; }
 }
