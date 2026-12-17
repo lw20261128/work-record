@@ -99,13 +99,14 @@ body {
 table {
   width: 100%; border-collapse: collapse; background: #fff;
   border-radius: 8px; overflow: hidden;
-  table-layout: fixed;          /* 【待办1】固定列宽，其他列不再被重新分配 */
-  min-width: 1200px;            /* 与各列 width 之和一致（36+110+100+300+90+90+110+200+160） */
+  table-layout: fixed;          /* 【待办1】固定列宽，短列不漂移 */
+  min-width: 860px;             /* 短列之和 732px + 内容列最小约 130px */
   box-shadow: 0 1px 4px rgba(0,0,0,.04);
 }
 
 th, td {
-  padding: 14px 12px; text-align: left; font-size: 13px; vertical-align: middle;
+  padding: 12px 8px;            /* 收窄 padding，短列不浪费空间 */
+  text-align: left; font-size: 13px; vertical-align: middle;
   border-right: 1px dashed #d0d5dd; 
 }
 th:last-child, td:last-child { border-right: none; }
@@ -118,12 +119,12 @@ th {
 tbody tr:nth-child(even) { background-color: #f8fafc; }
 tbody tr:hover { background-color: #eef2f6; }
 
-/* 【待办1+待办4】工作内容列：宽度由表头 fixed 决定，这里只负责换行展示 */
+/* 【待办1+待办4】工作内容列：宽度由 fixed 布局分配，这里只管换行 */
 td.title-cell {
   white-space: pre-wrap;
   word-break: break-word;
 }
-/* 【待办1】备注列：宽度由表头 fixed 决定 */
+/* 【待办1】备注列：宽度由 fixed 布局分配，保留换行与滚动 */
 td.remark-cell {
   white-space: pre-wrap;
   font-size: 12px; color: #475467; line-height: 1.5;
@@ -218,5 +219,5 @@ td.editing-remark { white-space: normal; }
   .quick-add { padding: 8px 10px; }
   
   /* 手机端不隐藏列，靠横向滑动 */
-  table { min-width: 1200px; }
+  table { min-width: 860px; }
 }
