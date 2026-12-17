@@ -116,9 +116,18 @@ th {
 tbody tr:nth-child(even) { background-color: #f8fafc; }
 tbody tr:hover { background-color: #eef2f6; }
 
-td.title-cell { white-space: normal; min-width: 260px; max-width: 480px; }
+/* 【待办1】工作内容列缩窄 + 【待办4】支持换行展示 */
+td.title-cell {
+  white-space: pre-wrap;      /* 保留录入的换行，同时允许自动换行 */
+  min-width: 200px;
+  max-width: 360px;
+  word-break: break-word;
+}
+/* 【待办1】备注列加宽 */
 td.remark-cell {
-  white-space: normal; min-width: 100px; max-width: 120px;
+  white-space: pre-wrap;      /* 备注也保留换行，更自然 */
+  min-width: 160px;
+  max-width: 220px;
   font-size: 12px; color: #475467; line-height: 1.5;
   max-height: 80px; overflow-y: auto; word-break: break-all;
 }
@@ -148,9 +157,9 @@ tr.editing { background: #f5f8ff !important; }
 tr.editing td { vertical-align: top; }
 .inline-input { width: 100%; min-width: 80px; padding: 5px 7px; border: 1px solid #c6d4f0; border-radius: 5px; font-size: 13px; font-family: inherit; background: #fff; }
 .inline-input:focus { outline: none; border-color: #2f6feb; box-shadow: 0 0 0 2px rgba(47,111,235,.15); }
-td.editing-title { min-width: 380px; max-width: 560px; white-space: normal; }
+td.editing-title { min-width: 300px; max-width: 460px; white-space: normal; }
 .inline-textarea { resize: vertical; min-height: 72px; line-height: 1.6; overflow: hidden; }
-td.editing-remark { min-width: 200px; white-space: normal; }
+td.editing-remark { min-width: 220px; white-space: normal; }
 
 .row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .row-actions button { padding: 3px 8px; font-size: 12px; border-radius: 5px; border: 1px solid #d0d5dd; background: #fff; cursor: pointer; }

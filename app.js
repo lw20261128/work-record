@@ -32,11 +32,9 @@ let manageTab = 'category';
 let selectedIds = new Set();
 let summaryFilterActive = false;
 
-// AI 提示词缓存
 function getPrompt(type) { return localStorage.getItem(`work_prompt_${type}`) || DEFAULT_PROMPTS[type]; }
 function savePrompt(type, text) { localStorage.setItem(`work_prompt_${type}`, text); }
 
-// 强制覆盖旧版缓存
 function loadOptions() {
   try {
     const o = JSON.parse(localStorage.getItem(OPT_KEY));
@@ -136,7 +134,6 @@ document.getElementById('btnOpenAttachFolder').addEventListener('click', async (
   } catch (e) { console.log("用户取消", e); }
 });
 
-// 从管理面板绑定附件文件夹
 document.getElementById('btnBindAttachDir').addEventListener('click', async () => {
   if (!window.showDirectoryPicker) { alert("浏览器不支持。"); return; }
   try {
@@ -239,7 +236,8 @@ async function callDeepSeek(promptText) {
   return data.choices[0].message.content.trim();
 }
 
-// AI 解析填表
+// 【待办2】智能解析：明确与"AI 润色"分工——解析负责提取字段，润色只改标题。
+// 解析结果只填入"空白字段"，不覆盖用户已手动填写的内容；title 可覆盖（解析核心目的）。
 document.getElementById('btnAiParseForm').addEventListener('click', async () => {
   const titleEl = document.getElementById('fTitle');
   const text = titleEl.value.trim();
@@ -263,11 +261,28 @@ document.getElementById('btnAiParseForm').addEventListener('click', async () => 
     const jsonStr = result.replace(/```json/g, '').replace(/```/g, '').trim();
     const data = JSON.parse(jsonStr);
     
-    if (data.title) titleEl.value = data.title;
-    if (data.category) document.getElementById('fCategory').value = data.category;
-    if (data.priority) document.getElementById('fPriority').value = data.priority;
-    if (data.due) document.getElementById('fDue').value = data.due;
-    if (data.remark) document.getElementById('fRemark').value = data.remark;
+    let filled = [];
+    if (data.title) { titleEl.value = data.title; filled.push('内容'); }
+    // 只填空白字段，避免覆盖用户已填内容
+    const catEl = document.getElementById('fCategory');
+    if (data.category && !catEl.value) { catEl.value = data.category; filled.push('类型'); }
+    const priEl = document.getElementById('fPriority');
+    if (data.priority && !priEl.value) { priEl.value = data.priority; filled.push('紧急程度'); }
+    const dueEl = document.getElementById('fDue');
+    if (data.due && !dueEl.value) { dueEl.value = data.due; filled.push('时限'); }
+    const remarkEl = document.getElementById('fRemark');
+    if (data.remark && !remarkEl.value.trim()) { remarkEl.value = data.remark; filled.push('备注'); }
+
+    if (filled.length) {
+      const bar = document.getElementById('summaryBar');
+      bar.style.display = 'block';
+      bar.innerHTML = `✨ 智能解析已填入：${filled.join('、')}（仅填充空白字段，未覆盖已填内容）`;
+      bar.onclick = null;
+      clearTimeout(window.__parseTimer);
+      window.__parseTimer = setTimeout(() => {
+        if (bar.innerHTML.includes('智能解析已填入')) { bar.style.display = 'none'; bar.innerHTML = ''; }
+      }, 4000);
+    }
   } catch (e) {
     alert("智能解析失败，可能是 AI 返回格式有误或网络异常。\n" + e.message);
   } finally {
@@ -275,7 +290,7 @@ document.getElementById('btnAiParseForm').addEventListener('click', async () => 
   }
 });
 
-// AI 润色
+// 【待办2】AI 润色：定位为"只润色标题"，不动其他字段
 document.getElementById('btnAiPolishForm').addEventListener('click', async () => {
   const titleEl = document.getElementById('fTitle');
   const text = titleEl.value.trim();
@@ -459,7 +474,11 @@ function restoreFilters() {
   if (savedFilters.progress) document.getElementById('filterProgress').value = savedFilters.progress;
   if (savedFilters.priority) document.getElementById('filterPriority').value = savedFilters.priority;
   if (savedFilters.category) document.getElementById('filterCategory').value = savedFilters.category;
-  if (savedFilters.sortBy) document.getElementById('sortBy').value = savedFilters.sortBy;
+  // 【待办3】兼容旧缓存：旧 sortBy 为 created_* 时重置为 due_asc
+  if (savedFilters.sortBy) {
+    const valid = ['due_asc', 'priority'];
+    document.getElementById('sortBy').value = valid.includes(savedFilters.sortBy) ? savedFilters.sortBy : 'due_asc';
+  }
 }
 function fillAllFilterSelects() {
   fillFilterSelect('filterProgress', options.progress, '全部进度');
@@ -483,7 +502,6 @@ function renderSubtasksView(r) {
   const id = 'st_' + r.id;
   return `<div class="subtask-box"><span class="subtask-toggle" data-toggle="${id}">子任务 ${done}/${st.length} ▾</span><div class="subtask-list" id="${id}">${st.map(s => `<div class="subtask-item ${s.done ? 'done' : ''}"><input type="checkbox" data-stid="${s.id}" data-rid="${r.id}" ${s.done ? 'checked' : ''} /><span>${escapeHtml(s.text)}</span></div>`).join('')}</div></div>`;
 }
-// 【新增功能2】行内编辑态子任务区域增加 AI 拆解按钮
 function renderSubtasksEdit(r) {
   const st = r.subtasks || [];
   const rows = st.map(s => `<div class="subtask-item" data-strow="${s.id}"><input type="checkbox" class="st-done" ${s.done ? 'checked' : ''} /><input class="inline-input st-text" value="${escapeHtml(s.text)}" /><button class="btn danger" data-stdel="${s.id}" style="border:none;padding:2px 6px;">×</button></div>`).join('');
@@ -513,11 +531,9 @@ function render() {
   const today = todayStr();
 
   let list = records.filter(r => {
-    // 核心解耦逻辑：如果选了月份，就过滤；如果没选月份，就不管年份，全显示
     if (selMonth !== null) {
       if (!r.created.startsWith(`${calYear}-${pad(selMonth+1)}`)) return false;
     }
-    
     if (fAlert === 'overdue' && dueState(r) !== 'overdue') return false;
     if (fAlert === 'today' && String(r.due).slice(0,10) !== today) return false;
     if (summaryFilterActive && (dueState(r) !== 'overdue' && dueState(r) !== 'soon')) return false;
@@ -529,8 +545,8 @@ function render() {
   });
 
   const priOrder = {}; options.priority.forEach((p, i) => priOrder[p] = i);
+  // 【待办3】排序只保留 时限 / 紧急程度，默认按录入时间新→旧兜底
   list.sort((a,b) => {
-    if (sortBy === 'created_asc') return (a.created||'').localeCompare(b.created||'') || (a.timestamp || 0) - (b.timestamp || 0);
     if (sortBy === 'due_asc') return a.due ? (b.due ? a.due.localeCompare(b.due) : -1) : 1;
     if (sortBy === 'priority') return (priOrder[a.priority] ?? 99) - (priOrder[b.priority] ?? 99);
     return (b.created||'').localeCompare(a.created||'') || (b.timestamp || 0) - (a.timestamp || 0);
@@ -634,7 +650,6 @@ tbody.addEventListener('click', e => {
   const addBtn = e.target.closest('[data-stadd]');
   if (addBtn) { const rec = records.find(r => r.id === addBtn.dataset.stadd); if (rec) { collectSubtasksFromEditingRow(rec); rec.subtasks.push({ id: uid(), text: '', done: false }); saveData(); render(); } return; }
 
-  // 【新增功能2】AI 拆解子任务
   const aiBtn = e.target.closest('[data-stai]');
   if (aiBtn) {
     const rec = records.find(r => r.id === aiBtn.dataset.stai);
@@ -738,30 +753,21 @@ workForm.onsubmit = e => {
   records.push({ id: uid(), ...data });
   saveData(); modalMask.style.display = 'none'; renderCalendar(); render();
 
-  // 【新增功能1】AI 静默查重（优化版）：保存后异步调用，不阻塞主流程
   (function silentDupCheck(newTitle) {
-    if (!localStorage.getItem(API_KEY_STORAGE)) return; // 没配 Key 就跳过
-    const recent = records
-      .filter(r => r.title !== newTitle)
-      .slice(-10)
-      .map(r => r.title);
+    if (!localStorage.getItem(API_KEY_STORAGE)) return;
+    const recent = records.filter(r => r.title !== newTitle).slice(-10).map(r => r.title);
     if (!recent.length) return;
-
     const checkPrompt = `你是查重助手。新任务是："${newTitle}"。历史任务有：${recent.join('、')}。它们说的是同一件事吗？只回答"重复"或"不重复"。`;
-
     callDeepSeek(checkPrompt).then(res => {
       const isDup = res.includes('重复') && !res.includes('不重复');
       if (!isDup) return;
       const bar = document.getElementById('summaryBar');
       bar.style.display = 'block';
       bar.innerHTML = `⚠️ 提示：这条新任务似乎与历史记录有重复，请检查。`;
-      bar.onclick = null; // 避免误触筛选
+      bar.onclick = null;
       clearTimeout(window.__dupTimer);
       window.__dupTimer = setTimeout(() => {
-        if (bar.innerHTML.includes('提示')) {
-          bar.style.display = 'none';
-          bar.innerHTML = '';
-        }
+        if (bar.innerHTML.includes('提示')) { bar.style.display = 'none'; bar.innerHTML = ''; }
       }, 5000);
     }).catch(() => {});
   })(data.title);
@@ -779,17 +785,14 @@ function openManage() {
 }
 function renderManageTabs() {
   document.querySelectorAll('.mtab').forEach(btn => btn.classList.toggle('active', btn.dataset.tab === manageTab));
-  
   const isAi = manageTab === 'ai';
   const isPrompt = manageTab === 'prompt';
   const isData = manageTab === 'data';
-  
   manageListEl.style.display = (isAi || isPrompt || isData) ? 'none' : 'block';
   document.getElementById('catAddArea').style.display = (isAi || isPrompt || isData) ? 'none' : 'flex';
   document.getElementById('aiSettingsArea').style.display = isAi ? 'block' : 'none';
   document.getElementById('promptSettingsArea').style.display = isPrompt ? 'block' : 'none';
   document.getElementById('dataSettingsArea').style.display = isData ? 'block' : 'none';
-  
   if (isAi) document.getElementById('apiKeyInput').value = localStorage.getItem(API_KEY_STORAGE) || '';
   if (isPrompt) {
     document.getElementById('promptPolish').value = getPrompt('polish');
@@ -835,23 +838,15 @@ document.getElementById('importFile').onchange = (e) => {
     try {
       const importedData = JSON.parse(event.target.result);
       if (!Array.isArray(importedData)) { alert('数据格式不正确'); return; }
-      
       const existingIds = new Set(records.map(r => r.id));
       let addedCount = 0;
-      
       importedData.forEach(newRec => {
-        if (!existingIds.has(newRec.id)) {
-          records.push(newRec);
-          addedCount++;
-        }
+        if (!existingIds.has(newRec.id)) { records.push(newRec); addedCount++; }
       });
-      
       if (addedCount > 0) {
         saveData(); renderCalendar(); fillAllFilterSelects(); render();
         alert(`成功导入 ${addedCount} 条新数据！已跳过 ${importedData.length - addedCount} 条重复记录。`);
-      } else {
-        alert("未发现新数据（全部重复）。");
-      }
+      } else { alert("未发现新数据（全部重复）。"); }
     } catch (err) { alert('文件解析失败：' + err.message); }
   };
   reader.readAsText(file);
