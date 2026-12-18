@@ -117,10 +117,11 @@ tbody tr:nth-child(even) { background-color: #f8fafc; }
 tbody tr:hover { background-color: #eef2f6; }
 
 td.title-cell { white-space: normal; min-width: 260px; max-width: 480px; }
+td.title-cell .title-text { white-space: pre-wrap; word-break: break-word; }
 td.remark-cell {
-  white-space: normal; min-width: 100px; max-width: 120px;
+  white-space: pre-wrap; min-width: 100px; max-width: 120px;
   font-size: 12px; color: #475467; line-height: 1.5;
-  max-height: 80px; overflow-y: auto; word-break: break-all;
+  max-height: 80px; overflow-y: auto; overflow-wrap: anywhere;
 }
 
 /* 逾期/即将到期高亮 */
@@ -213,3 +214,16 @@ td.editing-remark { min-width: 200px; white-space: normal; }
   /* 手机端不隐藏列，靠横向滑动 */
   table { min-width: 1000px; }
 }
+
+/* ================= 轻提示 ================= */
+.toast {
+  position: fixed; left: 50%; bottom: 28px;
+  transform: translateX(-50%) translateY(12px);
+  max-width: 90vw; padding: 10px 16px;
+  background: #101828; color: #fff; font-size: 13px; line-height: 1.5;
+  border-radius: 8px; box-shadow: 0 6px 20px rgba(0, 0, 0, .22);
+  opacity: 0; pointer-events: none;
+  transition: opacity .2s, transform .2s; z-index: 300;
+}
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+.toast.error { background: #b42318; }
