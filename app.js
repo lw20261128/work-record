@@ -211,9 +211,14 @@ document.getElementById('btnOpenAttachFolder').addEventListener('click', async (
       const db = await openDB();
       await setHandle(db, ATTACH_DIR_KEY, attachDirHandle);
       document.getElementById('btnOpenAttachFolder').style.display = 'inline-block';
-    } else {
-      await window.showDirectoryPicker({ startIn: attachDirHandle });
+      showToast('附件库已设置好，再点一次这个按钮就能看到库里的文件。', 'info', 4000);
+      return;
     }
+    // 已绑定：直接看库里的文件（本地 file:// 有效）
+    if (openAttachFolderList()) return;
+    // 在线版等无法列本地目录的情况：退回目录对话框定位
+    await window.showDirectoryPicker({ startIn: attachDirHandle });
+    showToast('在线版无法列出本地文件夹内容，已在目录对话框中定位到附件库。', 'info', 6000);
   } catch (e) { console.log('用户取消', e); }
 });
 
@@ -269,15 +274,77 @@ async function compressImage(file, maxDim = 1600, quality = 0.85) {
   }
 }
 
+/* ================= 附件库（复制进已授权的目录） ================= */
+const ATTACH_LIMIT_BYTES = 100 * 1024 * 1024;
+
+function safeAttachName(name) {
+  const cleaned = String(name || '附件').replace(/[\\/:*?"<>|]/g, '_').trim();
+  return cleaned || '附件';
+}
+function splitAttachExt(name) {
+  const idx = name.lastIndexOf('.');
+  if (idx <= 0) return { base: name, ext: '' };
+  return { base: name.slice(0, idx), ext: name.slice(idx) };
+}
+async function attachNameExists(dir, name) {
+  try { await dir.getFileHandle(name); return true; } catch (e) { return false; }
+}
+// 重名不覆盖：自动改成 xxx(2).xlsx、xxx(3).xlsx
+async function pickFreeAttachName(dir, desired) {
+  const clean = safeAttachName(desired);
+  if (!(await attachNameExists(dir, clean))) return clean;
+  const { base, ext } = splitAttachExt(clean);
+  for (let i = 2; i < 200; i++) {
+    const candidate = `${base}(${i})${ext}`;
+    if (!(await attachNameExists(dir, candidate))) return candidate;
+  }
+  return `${base}(${Date.now()})${ext}`;
+}
+async function ensureAttachDirPermission() {
+  if (!attachDirHandle) return false;
+  try {
+    const q = await attachDirHandle.queryPermission({ mode: 'readwrite' });
+    if (q === 'granted') return true;
+    const r = await attachDirHandle.requestPermission({ mode: 'readwrite' });
+    return r === 'granted';
+  } catch (e) { console.log('附件库授权检查失败', e); return false; }
+}
+async function copyFileIntoAttachDir(file) {
+  const name = await pickFreeAttachName(attachDirHandle, file.name);
+  const handle = await attachDirHandle.getFileHandle(name, { create: true });
+  const writable = await handle.createWritable();
+  await writable.write(file);
+  await writable.close();
+  return name;
+}
+
 async function handleFileInsert(file, isImage) {
   try {
+    if (file.size > ATTACH_LIMIT_BYTES) {
+      const mb = (file.size / 1024 / 1024).toFixed(1);
+      if (!confirm(`这个文件有 ${mb}MB，复制进附件库时浏览器可能卡一会儿。继续吗？`)) return;
+    }
+    let storedName = '';
+    if (await ensureAttachDirPermission()) {
+      try {
+        storedName = await copyFileIntoAttachDir(file);
+      } catch (e) {
+        console.log('复制进附件库失败', e);
+        showToast('复制进附件库失败：' + (e.message || e), 'error', 6000);
+      }
+    }
     if (isImage) {
       const dataUrl = await compressImage(file);
-      currentAttachments.push({ name: file.name, originalName: file.name, isImage: true, base64: dataUrl });
+      currentAttachments.push({ name: storedName || file.name, originalName: file.name, isImage: true, base64: dataUrl, stored: !!storedName, size: file.size });
     } else {
-      currentAttachments.push({ name: file.name, originalName: file.name, isImage: false, base64: '' });
+      if (!storedName) {
+        showToast('还没设置附件库文件夹，这个文件没有复制。请到【管理 → 数据与备份 → 设置附件库文件夹】授权目录后重试。', 'error', 7000);
+        return;
+      }
+      currentAttachments.push({ name: storedName, originalName: file.name, isImage: false, base64: '', stored: true, size: file.size });
     }
     renderAttachmentList();
+    if (storedName) showToast(`已复制到附件库：${storedName}`, 'info', 4000);
   } catch (e) {
     showToast('读取附件失败：' + (e.message || e), 'error', 5000);
   }
@@ -295,14 +362,21 @@ document.getElementById('btnAddFile').addEventListener('click', () => {
 function renderAttachmentList() {
   const list = document.getElementById('attachmentList');
   if (!list) return;
-  list.innerHTML = currentAttachments.map((att, idx) => `
-    <div class="attachment-item">
-      ${att.isImage && att.base64 ? `<img src="${att.base64}" />` : `<div class="file-icon">📎</div><div class="file-name" title="${escapeHtml(att.originalName)}">${escapeHtml(att.originalName)}</div>`}
-      <button type="button" class="btn-del-attach" data-att-del="${idx}">×</button>
-    </div>
-  `).join('');
-  list.querySelectorAll('[data-del-attach]').forEach(btn => {
-    btn.onclick = () => { currentAttachments.splice(parseInt(btn.dataset.attDel), 1); renderAttachmentList(); };
+  list.innerHTML = currentAttachments.map((att, idx) => {
+    const label = escapeHtml(att.originalName || att.name || '');
+    const storedTip = att.stored ? `已存入附件库：${escapeHtml(att.name || '')}` : '尚未存入附件库';
+    return `
+    <div class="attachment-item" title="${storedTip}">
+      ${att.isImage && att.base64 ? `<img src="${att.base64}" />` : `<div class="file-icon">📎</div><div class="file-name" title="${storedTip}">${label}${att.stored ? ' ✓' : ''}</div>`}
+      <button type="button" class="btn-del-attach" data-att-del="${idx}" title="只从这条记录移除，不删除附件库里的文件">×</button>
+    </div>`;
+  }).join('');
+  list.querySelectorAll('[data-att-del]').forEach(btn => {
+    btn.onclick = () => {
+      const removed = currentAttachments.splice(parseInt(btn.dataset.attDel), 1)[0];
+      renderAttachmentList();
+      if (removed && removed.stored) showToast('已从记录中移除，附件库里的文件没有删除。', 'info', 5000);
+    };
   });
 }
 
@@ -338,6 +412,95 @@ function dueState(r) {
 }
 
 /* ================= 核心：打开附件 ================= */
+const ATTACH_PREVIEW_EXT = /\.(png|jpg|jpeg|gif|webp|bmp|svg|pdf)$/i;
+const ATTACH_TEXT_EXT = /\.(txt|md|csv|log|json|xml|ini|bat|ps1|py|js|css|html)$/i;
+
+function openBlobUrl(blob) {
+  const url = URL.createObjectURL(blob);
+  const w = window.open(url, '_blank');
+  if (!w) {
+    URL.revokeObjectURL(url);
+    showToast('浏览器拦截了新标签，请允许本页面打开弹窗后再试。', 'error', 6000);
+    return false;
+  }
+  setTimeout(() => URL.revokeObjectURL(url), 300000);
+  return true;
+}
+
+// 文本类：先按 UTF-8 严格解码，失败再按 GBK（记事本默认编码）解，避免中文乱码
+async function openTextPreview(file, fileName) {
+  try {
+    const buf = await file.arrayBuffer();
+    let text = '';
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(buf);
+    } catch (e) {
+      try { text = new TextDecoder('gbk').decode(buf); }
+      catch (e2) { text = new TextDecoder().decode(buf); }
+    }
+    const page = '<!doctype html><meta charset="utf-8"><title>' + escapeHtml(fileName) + '</title>'
+      + '<body style="margin:0"><pre style="white-space:pre-wrap;word-break:break-word;font:14px/1.7 Consolas,\'Microsoft YaHei\',monospace;padding:16px;margin:0;">'
+      + escapeHtml(text) + '</pre></body>';
+    return openBlobUrl(new Blob([page], { type: 'text/html;charset=utf-8' }));
+  } catch (e) {
+    console.log('文本预览失败', e);
+    return false;
+  }
+}
+
+async function openPreviewFromDataUrl(dataUrl) {
+  try {
+    const blob = await (await fetch(dataUrl)).blob();
+    return openBlobUrl(blob);
+  } catch (e) { console.log('预览内嵌图片失败', e); return false; }
+}
+
+// 本地方案：在新标签打开附件库文件夹的索引列表（浏览器无法启动资源管理器）
+function attachFolderListUrl() {
+  if (location.protocol !== 'file:' || !attachDirHandle) return null;
+  return encodeURI(attachDirHandle.name) + '/';
+}
+
+function openAttachFolderList(fileName) {
+  const url = attachFolderListUrl();
+  if (!url) return false;
+  const w = window.open(url, '_blank');
+  if (!w) return false;
+  if (fileName) showToast(`已打开附件库文件夹列表，在列表里点「${fileName}」即可打开。`, 'info', 7000);
+  else showToast('已打开附件库文件夹列表。若列表为空或报错，请到【管理 → 数据与备份】重新设置附件库文件夹。', 'info', 8000);
+  return true;
+}
+
+async function openAttachment(fileName, stored, isImage, recId) {
+  if (!fileName) return;
+  if (stored) {
+    if (await ensureAttachDirPermission()) {
+      try {
+        const handle = await attachDirHandle.getFileHandle(fileName);
+        const file = await handle.getFile();
+        if (ATTACH_TEXT_EXT.test(fileName)) {
+          if (await openTextPreview(file, fileName)) { showToast(`已打开预览：${fileName}`, 'info', 3000); return; }
+        } else if (isImage || ATTACH_PREVIEW_EXT.test(fileName)) {
+          if (openBlobUrl(file)) showToast(`已打开预览：${fileName}`, 'info', 3000);
+          return;
+        }
+        if (openAttachFolderList(fileName)) return;
+        showToast('这个类型浏览器无法直接预览。请点右上角【📁 打开附件文件夹】定位到附件库后打开。', 'error', 7000);
+        return;
+      } catch (e) { console.log('从附件库取文件失败', e); }
+    }
+    showToast('附件库需要重新授权：请到【管理 → 数据与备份 → 设置附件库文件夹】再点一次，然后重试。', 'error', 7000);
+    return;
+  }
+  // 老记录：图片还内嵌在数据里，直接预览；其余只能复制文件名
+  if (isImage && recId) {
+    const rec = records.find(r => r.id === recId);
+    const att = rec && (rec.attachments || []).find(a => (a.name || a.originalName) === fileName);
+    if (att && att.base64 && await openPreviewFromDataUrl(att.base64)) return;
+  }
+  await openLocalAttachment(fileName);
+}
+
 async function openLocalAttachment(fileName) {
   if (!fileName) return;
   try {
@@ -599,10 +762,11 @@ function renderSubtasksEdit(r) {
 function renderAttachmentsView(r) {
   const atts = r.attachments || [];
   if (!atts.length) return '';
+  const tipOf = a => (a.stored ? (a.isImage ? '点击预览这张图片' : '点击打开（图片/PDF 直接预览，其他类型打开附件库文件夹）') : '点击复制文件名到剪贴板');
   const imgs = atts.filter(a => a.isImage && a.base64)
-    .map(a => `<img src="${a.base64}" class="table-thumb" title="点击复制文件名" data-att="${escapeHtml(a.name || a.originalName || '')}">`).join('');
+    .map(a => `<img src="${a.base64}" class="table-thumb" title="${tipOf(a)}" data-att="${escapeHtml(a.name || a.originalName || '')}" data-att-store="${a.stored ? '1' : '0'}" data-att-img="1">`).join('');
   const files = atts.filter(a => !a.isImage || !a.base64)
-    .map(a => `<span class="table-file-tag" style="cursor:pointer;" title="点击复制文件名" data-att="${escapeHtml(a.name || a.originalName || '')}">📎 ${escapeHtml(a.originalName || a.name || '')}</span>`).join('');
+    .map(a => `<span class="table-file-tag" style="cursor:pointer;" title="${tipOf(a)}" data-att="${escapeHtml(a.name || a.originalName || '')}" data-att-store="${a.stored ? '1' : '0'}" data-att-img="${a.isImage ? '1' : '0'}">📎 ${escapeHtml(a.originalName || a.name || '')}</span>`).join('');
   return `<div class="table-attachments">${imgs}${files}</div>`;
 }
 
@@ -764,7 +928,12 @@ function quickSave() {
 
 tbody.addEventListener('click', e => {
   const attEl = e.target.closest('[data-att]');
-  if (attEl) { openLocalAttachment(attEl.dataset.att); return; }
+  if (attEl) {
+    const rowEl = attEl.closest('tr');
+    const idEl = rowEl ? rowEl.querySelector('[data-id]') : null;
+    openAttachment(attEl.dataset.att, attEl.dataset.attStore === '1', attEl.dataset.attImg === '1', idEl ? idEl.dataset.id : null);
+    return;
+  }
 
   const toggle = e.target.closest('[data-toggle]');
   if (toggle) { document.getElementById(toggle.dataset.toggle).classList.toggle('open'); return; }
