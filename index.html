@@ -95,14 +95,25 @@
     <div id="modalMask" class="modal-mask" style="display:none;">
       <div class="modal">
         <h2 id="modalTitle">新增工作</h2>
+        <div id="draftBar" style="display:none; background:#fffbeb; border:1px solid #fde68a; border-radius:6px; padding:8px 10px; margin-bottom:12px; font-size:12px; color:#92400e; align-items:center; justify-content:space-between; gap:8px;">
+          <span id="draftBarText">已填回上次没保存的内容</span>
+          <button type="button" id="btnDraftDiscard" class="btn" style="padding:2px 8px; font-size:11px; white-space:nowrap;">清空草稿</button>
+        </div>
         <form id="workForm">
           <input type="hidden" id="fId" />
           <label>工作内容 *
             <textarea id="fTitle" rows="3" required></textarea>
           </label>
           <div style="display:flex; justify-content:flex-end; gap: 8px; margin-top:-8px; margin-bottom:8px;">
-            <button type="button" id="btnAiParseForm" class="btn ai-btn" style="background: #e0f2fe; color: #0284c7; border-color: #bae6fd;">✨ 智能解析</button>
-            <button type="button" id="btnAiPolishForm" class="btn ai-btn">✨ AI 润色</button>
+            <button type="button" id="btnAiParseForm" class="btn ai-btn" style="background: #e0f2fe; color: #0284c7; border-color: #bae6fd;">✨ AI 解析</button>
+            <button type="button" id="btnPolishUndo" class="btn" style="display:none; color:#6b7280;">↩ 还原原文</button>
+          </div>
+          <div id="aiSubtaskArea" style="display:none; margin-bottom:10px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+              <span style="font-size:12px; font-weight:600; color:#0284c7;">✨ 解析出的子任务（可改可删，保存后到表格里勾选）</span>
+              <button type="button" id="btnClearAiSubtasks" class="btn" style="padding:2px 8px; font-size:11px;">清空</button>
+            </div>
+            <div id="aiSubtaskList"></div>
           </div>
           <label>工作类型<select id="fCategory"></select></label>
           <label>紧急程度<select id="fPriority"></select></label>
@@ -112,14 +123,14 @@
           
           <div class="attachment-section">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-              <span style="font-size:13px; font-weight:600; color:#444;">附件记录（仅存文件名）</span>
+              <span style="font-size:13px; font-weight:600; color:#444;">附件记录</span>
             </div>
             <div id="attachmentList" class="attachment-list"></div>
             <div style="display:flex; gap:10px; margin-top:10px;">
               <button type="button" id="btnAddImage" class="btn" style="flex:1; font-size:12px;">🖼️ 插入图片</button>
               <button type="button" id="btnAddFile" class="btn" style="flex:1; font-size:12px;">📎 插入文件</button>
             </div>
-            <p style="font-size:11px; color:#d92d20; margin-top:8px;">注：插入的文件仅记录文件名，请确保原文件已在你的本地文件夹中。</p>
+            <p style="font-size:11px; color:#666; margin-top:8px;">注：插入时会复制一份到已设置的附件库文件夹（同名自动改名，不覆盖原文件）。</p>
           </div>
 
           <div class="modal-actions">
@@ -127,6 +138,24 @@
             <button type="submit" class="btn primary">保存</button>
           </div>
         </form>
+      </div>
+    </div>
+
+    <!-- AI 解析：文字改写对比弹窗 -->
+    <div id="polishMask" class="modal-mask" style="display:none; z-index:220;">
+      <div class="modal" style="max-width:640px;">
+        <h2>✨ 文字改写对比</h2>
+        <label style="display:block; font-size:13px; margin-bottom:10px;">你写的原文
+          <textarea id="polishOriginal" rows="4" readonly style="width:100%; margin-top:4px; padding:8px; border:1px solid #e5e7eb; border-radius:6px; background:#f9fafb; color:#555; font-family:inherit;"></textarea>
+        </label>
+        <label style="display:block; font-size:13px; margin-bottom:10px;">改写后（可以直接在这里改）
+          <textarea id="polishResult" rows="5" style="width:100%; margin-top:4px; padding:8px; border:1px solid #b8cdf5; border-radius:6px; font-family:inherit;"></textarea>
+        </label>
+        <p style="font-size:12px; color:#666; margin-bottom:10px;">点「用改写后」表单里的文字才会变，之后还能用「↩ 还原原文」退回。分类、紧急、截止、备注、子任务已经直接填好了。</p>
+        <div class="modal-actions">
+          <button type="button" id="btnClosePolish" class="btn">保留原文</button>
+          <button type="button" id="btnPolishApply" class="btn primary">用改写后</button>
+        </div>
       </div>
     </div>
 
@@ -148,10 +177,17 @@
           <p style="font-size:12px; color:#666; margin-bottom:10px;">填入 DeepSeek API Key（<code>sk-</code>开头）。</p>
           <input type="password" id="apiKeyInput" placeholder="sk-..." style="width:100%; padding:8px; border:1px solid #ccc; border-radius:6px; margin-bottom:10px;" />
           <button id="btnSaveApiKey" class="btn primary" style="width:100%;">保存 API Key</button>
+          <p style="font-size:11px; color:#d92d20; margin-top:10px; line-height:1.7;">Key 只保存在本机浏览器里，不会上传。建议只填在本地打开的版本；在线版（github.io）是公开网址，借人用或换电脑前请把输入框清空再点保存（等于清除）。不要把 Key 写进任何源码文件。</p>
+          <hr style="border:none; border-top:1px solid #eee; margin:14px 0;">
+          <label style="display:block; font-size:13px; margin-bottom:6px;">不外发的人名 / 单位（一行一个，可顿号或逗号分隔）
+            <textarea id="redactNamesInput" rows="3" style="width:100%; margin-top:4px; padding:8px; border:1px solid #ccc; border-radius:6px; font-family:inherit;" placeholder="张三&#10;李四&#10;某某银行某某支行"></textarea>
+          </label>
+          <button id="btnSaveRedactNames" class="btn primary" style="width:100%; margin-top:8px;">保存名单</button>
+          <p style="font-size:11px; color:#666; margin-top:10px; line-height:1.7;">发送给 DeepSeek 之前，本机会先把你写的工作内容、备注、子任务里的手机号、固定电话、身份证/卡号这类长数字，以及上面名单里的人名，换成 [[P1]]、[[N1]] 这样的代号；AI 回来的文字再在本机换回原文。手机号、证件号这类数字由程序自动识别，人名只能靠这份名单，所以常用的人名请写在这里。</p>
         </div>
 
         <div id="promptSettingsArea" style="display:none;">
-          <label style="display:block; font-size:13px; margin-bottom:10px;">润色提示词：
+          <label style="display:block; font-size:13px; margin-bottom:10px;">文字改写风格（点「✨ AI 解析」时，按这里的风格改写工作内容）：
             <textarea id="promptPolish" rows="3" style="width:100%; margin-top:4px; padding:8px; border:1px solid #ccc; border-radius:6px;"></textarea>
           </label>
           <label style="display:block; font-size:13px; margin-bottom:10px;">个人汇报范文库（养成系）：
@@ -173,6 +209,14 @@
             <button id="btnExportExcel" class="btn">导出 Excel 表格</button>
             <hr style="border:none; border-top:1px solid #eee; margin:4px 0;">
             <button id="btnMonthlySummary" class="btn ai-btn" style="padding:10px;">📊 生成 AI 月度总结</button>
+            <button id="btnBindReportDir" class="btn">🗂️ 设置月度总结保存目录</button>
+            <p style="font-size:11px; color:#666; margin:0; line-height:1.6;">设置后，月度总结会以「月度总结_2026-12.txt」写进该文件夹（同名自动改名，不覆盖）。不设置也能生成，只是要手动复制。</p>
+            <hr style="border:none; border-top:1px solid #eee; margin:4px 0;">
+            <button id="btnPerfSheet" class="btn ai-btn" style="padding:10px;">🎯 生成绩效考核月度表</button>
+            <button id="btnBindPerfTemplate" class="btn">📄 选择绩效考核模板文件（月度绩效量表 .xlsx）</button>
+            <p id="perfTemplateLabel" style="font-size:11px; color:#666; margin:0; line-height:1.6;">模板：未选择（点上面的按钮选一次，以后不用再选）</p>
+            <button id="btnBindPerfDir" class="btn">🎯 设置绩效考核保存目录（未设置）</button>
+            <p style="font-size:11px; color:#666; margin:0; line-height:1.6;">生成的是新表、只含当月一块：版式（合并单元格、列宽、行高）照模板最后一个月的块复制，内容按你工作记录里该月「已完成」的事项生成，写入上面这个目录（同名自动改名）。原模板文件不会被改动。</p>
           </div>
         </div>
 
@@ -182,6 +226,32 @@
         </div>
         <div class="modal-actions">
           <button id="btnCloseManage" class="btn">关闭</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 绩效考核月度表弹窗 -->
+    <div id="perfMask" class="modal-mask" style="display:none; z-index:210;">
+      <div class="modal" style="max-width: 680px;">
+        <h2>🎯 生成绩效考核月度表</h2>
+        <div style="display:flex; gap:10px; margin-bottom:10px;">
+          <select id="perfMonth" style="flex:1; padding:8px; border-radius:6px; border:1px solid #ccc;"></select>
+          <button id="btnGeneratePerf" class="btn primary" style="flex:1;">开始生成</button>
+        </div>
+        <p style="font-size:12px; color:#666; margin-bottom:10px; line-height:1.7;">素材 = 该月进度为「已完成」的记录（发出前会脱敏）。生成后可以在这里改，确认无误再写入文件；写进的是新表，只含当月一块，版式照模板最后一个月的块复制。</p>
+        <div id="perfResultArea" style="display:none;">
+          <div style="font-size:13px; font-weight:600; color:#444; margin-bottom:6px;">工作质量（正好 5 条，可改；编号由程序自动加）</div>
+          <div id="perfQualityList"></div>
+          <label style="display:block; font-size:13px; margin-top:10px;">工作数量（可改）
+            <textarea id="perfQuantity" rows="4" style="width:100%; margin-top:4px; padding:8px; border:1px solid #b8cdf5; border-radius:6px; font-family:inherit;"></textarea>
+          </label>
+          <p id="perfFileName" style="font-size:12px; color:#666; margin:8px 0;"></p>
+          <div class="modal-actions">
+            <button id="btnWritePerf" class="btn primary">写入绩效表</button>
+          </div>
+        </div>
+        <div class="modal-actions" style="margin-top:12px;">
+          <button id="btnClosePerf" class="btn">关闭</button>
         </div>
       </div>
     </div>

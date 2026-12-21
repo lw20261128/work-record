@@ -3,9 +3,16 @@ const OPT_KEY = 'work_options_v1';
 const FILTER_KEY = 'work_filters_v1';
 const FILE_HANDLE_KEY = 'work_file_handle_v1';
 const ATTACH_DIR_KEY = 'work_attach_dir_handle';
+const REPORT_DIR_KEY = 'work_report_dir_handle';
+const PERF_TEMPLATE_KEY = 'work_perf_template_handle';
+const PERF_DIR_KEY = 'work_perf_dir_handle';
+const DRAFT_KEY = 'work_draft_v1';
+const REDACT_KEY = 'work_redact_names';
 const API_KEY_STORAGE = 'work_deepseek_api_key';
 const LAST_LOGIN_KEY = 'work_last_login_date';
 const RECORDS_KEY = 'work_records_v1';
+const SETTINGS_TS_KEY = 'work_settings_ts';
+const FILE_FORMAT_VERSION = 2;
 
 const STATUS_DONE = '已完成';
 const PRIORITY_CLASS = { '紧急': 'urgent', '一般': 'normal', '长期': 'longterm' };
@@ -53,24 +60,39 @@ function showToast(msg, type = 'info', ms = 3000) {
 }
 
 // 选项读取：不再强制重置，只对缺失/为空的字段回退默认值
+function normalizeOptionsLike(o) {
+  const out = {};
+  ['category', 'priority', 'progress'].forEach(k => {
+    out[k] = o && Array.isArray(o[k]) && o[k].length
+      ? o[k].map(v => String(v)).filter(v => v)
+      : DEFAULT_OPTIONS[k].slice();
+  });
+  // 状态常量被多处逻辑依赖，缺失时补回，避免“完成”按钮写入不存在的选项
+  if (!out.progress.includes(STATUS_DONE)) out.progress.push(STATUS_DONE);
+  return out;
+}
 function loadOptions() {
   try {
     const o = JSON.parse(localStorage.getItem(OPT_KEY));
-    if (o && typeof o === 'object') {
-      const out = {};
-      ['category', 'priority', 'progress'].forEach(k => {
-        out[k] = Array.isArray(o[k]) && o[k].length
-          ? o[k].map(v => String(v)).filter(v => v)
-          : DEFAULT_OPTIONS[k].slice();
-      });
-      // 状态常量被多处逻辑依赖，缺失时补回，避免“完成”按钮写入不存在的选项
-      if (!out.progress.includes(STATUS_DONE)) out.progress.push(STATUS_DONE);
-      return out;
-    }
+    if (o && typeof o === 'object') return normalizeOptionsLike(o);
   } catch (e) { console.log('读取选项失败', e); }
-  return JSON.parse(JSON.stringify(DEFAULT_OPTIONS));
+  return normalizeOptionsLike(DEFAULT_OPTIONS);
 }
 function saveOptions(o) { localStorage.setItem(OPT_KEY, JSON.stringify(o)); }
+
+// 不外发的人名 / 单位名单（一行一个）
+function getRedactNames() {
+  return (localStorage.getItem(REDACT_KEY) || '').split('\n').map(s => s.trim()).filter(Boolean);
+}
+function setRedactNames(text) { localStorage.setItem(REDACT_KEY, String(text || '')); }
+
+// 选项/提示词/名单改动后：本地存 + 若已绑定数据文件则一并写盘
+function markSettingsSaved() { localStorage.setItem(SETTINGS_TS_KEY, String(Date.now())); }
+function saveSettings() {
+  saveOptions(options);
+  markSettingsSaved();
+  if (fileHandle) saveToFile().catch(() => {});
+}
 function loadFilters() {
   try { return JSON.parse(localStorage.getItem(FILTER_KEY)) || {}; } catch { return {}; }
 }
@@ -135,21 +157,46 @@ function readLocalRecords() {
 }
 function newestTs(arr) { return arr.reduce((m, r) => Math.max(m, Number(r.timestamp) || 0), 0); }
 
-async function readFileRecords() {
+async function readFileData() {
   if (!fileHandle) return null;
   try {
     const file = await fileHandle.getFile();
     const text = await file.text();
     if (!text.trim()) return null;
     const data = JSON.parse(text);
-    return Array.isArray(data) ? normalizeRecords(data) : null;
+    // 兼容旧格式：文件是纯记录数组时，只有记录、没有设置
+    if (Array.isArray(data)) return { records: normalizeRecords(data), format: 1 };
+    if (data && typeof data === 'object') {
+      return {
+        records: Array.isArray(data.records) ? normalizeRecords(data.records) : [],
+        options: data.options && typeof data.options === 'object' ? data.options : null,
+        prompts: data.prompts && typeof data.prompts === 'object' ? data.prompts : null,
+        redactNames: typeof data.redactNames === 'string' ? data.redactNames : null,
+        savedAt: typeof data.savedAt === 'string' ? data.savedAt : '',
+        format: data.format || 1
+      };
+    }
+    return null;
   } catch (e) { console.error('读取数据文件失败', e); return null; }
 }
+
+function buildFilePayload() {
+  return {
+    app: '工作记录表',
+    format: FILE_FORMAT_VERSION,
+    savedAt: new Date().toISOString(),
+    options: options,
+    prompts: { polish: getPrompt('polish'), corpus: getPrompt('corpus'), summary: getPrompt('summary') },
+    redactNames: localStorage.getItem(REDACT_KEY) || '',
+    records: records
+  };
+}
+
 async function saveToFile() {
   if (!fileHandle) return false;
   try {
     const writable = await fileHandle.createWritable();
-    await writable.write(JSON.stringify(records, null, 2));
+    await writable.write(JSON.stringify(buildFilePayload(), null, 2));
     await writable.close();
     return true;
   } catch (e) {
@@ -157,6 +204,19 @@ async function saveToFile() {
     showToast('写入数据文件失败，本次修改只存在浏览器缓存中：' + (e.message || e), 'error', 8000);
     return false;
   }
+}
+
+// 数据文件里的设置（三项列表 / 三个提示词 / 不外发名单）回填到内存与浏览器缓存
+function applySettingsFromFile(data) {
+  let changed = false;
+  if (data.options) { options = normalizeOptionsLike(data.options); saveOptions(options); changed = true; }
+  if (data.prompts) {
+    ['polish', 'corpus', 'summary'].forEach(k => {
+      if (typeof data.prompts[k] === 'string') { savePrompt(k, data.prompts[k]); changed = true; }
+    });
+  }
+  if (typeof data.redactNames === 'string') { setRedactNames(data.redactNames); changed = true; }
+  return changed;
 }
 
 async function initDataFile() {
@@ -167,14 +227,26 @@ async function initDataFile() {
       const permission = await savedHandle.queryPermission({ mode: 'readwrite' });
       if (permission === 'granted') {
         fileHandle = savedHandle;
-        const fileRecords = await readFileRecords();
+        const fileData = await readFileData();
         const localRecords = readLocalRecords();
-        // 文件比缓存旧时保留缓存，避免旧文件覆盖较新的编辑
-        if (fileRecords && newestTs(localRecords) > newestTs(fileRecords)) {
-          records = localRecords;
-          showToast('浏览器缓存比数据文件更新，已保留缓存。建议用【数据与备份 → 绑定自动保存】写回文件。', 'error', 8000);
-        } else if (fileRecords) {
-          records = fileRecords;
+        if (fileData) {
+          // 设置回填：文件里有设置时才回填；若浏览器里的设置比文件新（多半是上次写文件失败），保留浏览器版本
+          const fileHasSettings = !!(fileData.options || fileData.prompts || typeof fileData.redactNames === 'string');
+          const fileSavedAt = Date.parse(fileData.savedAt || '') || 0;
+          const localSettingsAt = Number(localStorage.getItem(SETTINGS_TS_KEY) || 0);
+          if (fileHasSettings && localSettingsAt > fileSavedAt + 5000) {
+            showToast('浏览器里的设置（类型/提示词/名单）比数据文件新，已保留浏览器版本。到【管理】点一次保存即可写回文件。', 'error', 8000);
+          } else {
+            applySettingsFromFile(fileData);
+          }
+          const fileRecords = fileData.records || [];
+          // 文件比缓存旧时保留缓存，避免旧文件覆盖较新的编辑
+          if (fileRecords.length && newestTs(localRecords) > newestTs(fileRecords)) {
+            records = localRecords;
+            showToast('浏览器缓存比数据文件更新，已保留缓存。建议用【数据与备份 → 绑定自动保存】写回文件。', 'error', 8000);
+          } else if (fileRecords.length) {
+            records = fileRecords;
+          }
         }
       }
     }
@@ -233,6 +305,340 @@ document.getElementById('btnBindAttachDir').addEventListener('click', async () =
     document.getElementById('btnOpenAttachFolder').style.display = 'inline-block';
     showToast('附件库文件夹设置成功，以后点击右上角按钮即可打开。', 'info', 4000);
   } catch (e) { console.log('用户取消', e); }
+});
+
+/* ================= 月度总结保存目录 ================= */
+let reportDirHandle = null;
+
+function updateReportDirLabel() {
+  const btn = document.getElementById('btnBindReportDir');
+  if (!btn) return;
+  btn.textContent = reportDirHandle ? `🗂️ 月度总结保存目录：${reportDirHandle.name}（点击更换）` : '🗂️ 设置月度总结保存目录（未设置）';
+}
+async function initReportDir() {
+  try {
+    const db = await openDB();
+    const savedHandle = await getHandle(db, REPORT_DIR_KEY);
+    if (savedHandle) reportDirHandle = savedHandle;
+  } catch (e) { console.log(e); }
+  updateReportDirLabel();
+}
+document.getElementById('btnBindReportDir').addEventListener('click', async () => {
+  if (!window.showDirectoryPicker) { alert('当前浏览器不支持目录访问，请使用 Edge 或 Chrome。'); return; }
+  try {
+    const dirHandle = await window.showDirectoryPicker();
+    reportDirHandle = dirHandle;
+    const db = await openDB();
+    await setHandle(db, REPORT_DIR_KEY, dirHandle);
+    updateReportDirLabel();
+    showToast('月度总结会保存到这个文件夹，同名不覆盖、自动改名。', 'info', 4000);
+  } catch (e) { console.log('用户取消', e); }
+});
+
+async function ensureDirPermission(dir) {
+  if (!dir) return false;
+  try {
+    const q = await dir.queryPermission({ mode: 'readwrite' });
+    if (q === 'granted') return true;
+    const r = await dir.requestPermission({ mode: 'readwrite' });
+    return r === 'granted';
+  } catch (e) { console.log('目录授权检查失败', e); return false; }
+}
+
+async function writeSummaryFile(month, content) {
+  if (!reportDirHandle) return null;
+  if (!(await ensureDirPermission(reportDirHandle))) return null;
+  const name = await pickFreeAttachName(reportDirHandle, `月度总结_${month}.txt`);
+  const handle = await reportDirHandle.getFileHandle(name, { create: true });
+  const writable = await handle.createWritable();
+  await writable.write(new Blob([content], { type: 'text/plain;charset=utf-8' }));
+  await writable.close();
+  return name;
+}
+
+/* ================= 绩效考核月度表（按模板生成） ================= */
+let perfTemplateHandle = null;
+let perfDirHandle = null;
+
+function updatePerfLabels() {
+  const tl = document.getElementById('perfTemplateLabel');
+  if (tl) tl.textContent = perfTemplateHandle
+    ? `模板：${perfTemplateHandle.name}（点上面的按钮可更换）`
+    : '模板：未选择（点上面的按钮选一次，以后不用再选）';
+  const b = document.getElementById('btnBindPerfDir');
+  if (b) b.textContent = perfDirHandle
+    ? `🎯 绩效考核保存目录：${perfDirHandle.name}（点击更换）`
+    : '🎯 设置绩效考核保存目录（未设置）';
+}
+
+async function initPerfHandles() {
+  try {
+    const db = await openDB();
+    const t = await getHandle(db, PERF_TEMPLATE_KEY);
+    if (t) perfTemplateHandle = t;
+    const d = await getHandle(db, PERF_DIR_KEY);
+    if (d) perfDirHandle = d;
+  } catch (e) { console.log('读取绩效考核句柄失败', e); }
+  updatePerfLabels();
+}
+
+document.getElementById('btnBindPerfTemplate').addEventListener('click', async () => {
+  if (!window.showOpenFilePicker) { alert('当前浏览器不支持文件访问，请使用 Edge 或 Chrome。'); return; }
+  try {
+    const [handle] = await window.showOpenFilePicker({
+      types: [{ description: 'Excel 工作簿', accept: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'] } }],
+    });
+    perfTemplateHandle = handle;
+    const db = await openDB();
+    await setHandle(db, PERF_TEMPLATE_KEY, handle);
+    updatePerfLabels();
+    showToast('模板已记住，以后生成绩效表直接用它。', 'info', 4000);
+  } catch (e) { console.log('用户取消', e); }
+});
+
+document.getElementById('btnBindPerfDir').addEventListener('click', async () => {
+  if (!window.showDirectoryPicker) { alert('当前浏览器不支持目录访问，请使用 Edge 或 Chrome。'); return; }
+  try {
+    const dirHandle = await window.showDirectoryPicker();
+    perfDirHandle = dirHandle;
+    const db = await openDB();
+    await setHandle(db, PERF_DIR_KEY, dirHandle);
+    updatePerfLabels();
+    showToast('绩效考核表会写进这个文件夹，同名不覆盖、自动改名。', 'info', 4000);
+  } catch (e) { console.log('用户取消', e); }
+});
+
+function perfCellText(ws, r, c) {
+  const cell = ws[XLSX.utils.encode_cell({ r, c })];
+  return cell && cell.v != null ? String(cell.v).replace(/\s+/g, ' ').trim() : '';
+}
+
+// 读模板：取出「前 N 个月既有写法」作参考 + 最后一块的版式（合并、列宽、行高、空行）作克隆源
+async function readPerfTemplate() {
+  if (!perfTemplateHandle) throw new Error('还没选绩效考核模板文件：请到【管理 → 数据与备份 → 选择绩效考核模板文件】先选一次。');
+  if (typeof XLSX === 'undefined') throw new Error('Excel 组件未加载（可能断网）。请联网后重试。');
+  const file = await perfTemplateHandle.getFile();
+  const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellStyles: true });
+  const ws = wb.Sheets[wb.SheetNames[0]];
+  const range = XLSX.utils.decode_range(ws['!ref'] || 'A1:L1');
+
+  // 模板的排法：月份标在该块第一行数据里（A 列「1月」），表头在它上面一行；
+  // 每块 = 表头 + 5 条工作质量 + 工作数量 + 2 空行 + 综合评价 + 类别/考核人员 + 考核二 + 空行
+  const monthRows = [];
+  for (let r = range.s.r; r <= range.e.r; r++) {
+    const label = perfCellText(ws, r, 0);
+    if (/^\d{1,2}月$/.test(label)) monthRows.push({ row: r, label });
+  }
+  if (!monthRows.length) throw new Error('模板里没找到「1月 / 2月 …」这样的月份行，请确认选的是那份月度绩效量表。');
+
+  const samples = monthRows.map(m => ({
+    month: m.label,
+    quality: [0, 1, 2, 3, 4].map(k => perfCellText(ws, m.row + k, 6)).filter(Boolean),
+    quantity: perfCellText(ws, m.row + 5, 6)
+  }));
+
+  // 克隆源 = 第一块（版式最完整：带尾部空行）。块从表头行开始，到下一块的上一行结束
+  const blockStart = Math.max(range.s.r, monthRows[0].row - 1);
+  const blockEnd = (monthRows.length > 1 && monthRows[1].row - 2 > blockStart) ? monthRows[1].row - 2 : range.e.r;
+  const cells = [];
+  for (let r = blockStart; r <= blockEnd; r++) {
+    for (let c = range.s.c; c <= range.e.c; c++) {
+      const cell = ws[XLSX.utils.encode_cell({ r, c })];
+      if (cell) cells.push({ r: r - blockStart, c, t: cell.t, v: cell.v });
+    }
+  }
+  const merges = (ws['!merges'] || [])
+    .filter(m => m.s.r >= blockStart && m.e.r <= blockEnd)
+    .map(m => ({ s: { r: m.s.r - blockStart, c: m.s.c }, e: { r: m.e.r - blockStart, c: m.e.c } }));
+  const blockRows = [];
+  for (let r = blockStart; r <= blockEnd; r++) {
+    const src = (ws['!rows'] || [])[r];
+    blockRows.push(src ? JSON.parse(JSON.stringify(src)) : {});
+  }
+
+  // 标题行的合并落在块之外，单独取出以便原位保留
+  const titleMerges = (ws['!merges'] || [])
+    .filter(m => m.e.r < blockStart)
+    .map(m => ({ s: { r: m.s.r, c: m.s.c }, e: { r: m.e.r, c: m.e.c } }));
+
+  return {
+    sheetName: wb.SheetNames[0],
+    months: monthRows.length,
+    samples,
+    title: perfCellText(ws, 0, 0),
+    titleRow: (ws['!rows'] || [])[0] ? JSON.parse(JSON.stringify(ws['!rows'][0])) : { hpt: 42, hpx: 42 },
+    titleMerges,
+    block: { cells, merges, rows: blockRows, cols: ws['!cols'] || null, height: blockEnd - blockStart + 1 }
+  };
+}
+
+// 用克隆源 + 12 月的内容，拼出一张只含「12 月」一块的新表（返回 sheet 对象）
+function buildPerfSheetData(tpl, monthNum, quality, quantity) {
+  const sheet = {};
+  const maxRow = tpl.block.height + 1;      // 标题行占第 1 行，块整体下移一行
+  const maxCol = tpl.block.cells.reduce((m, x) => Math.max(m, x.c), 0);
+
+  // 第 1 行：大标题
+  if (tpl.title) sheet.A1 = { t: 's', v: tpl.title };
+
+  tpl.block.cells.forEach(x => {
+    const addr = XLSX.utils.encode_cell({ r: x.r + 1, c: x.c });
+    sheet[addr] = x.v === undefined ? { t: 's', v: '' } : { t: x.t || 's', v: x.v };
+  });
+  // 月份标签在块的第一行数据里（表头行的 A 列是「月份」二字，不能动）
+  sheet[XLSX.utils.encode_cell({ r: 2, c: 0 })] = { t: 's', v: `${monthNum}月` };
+  for (let i = 0; i < 5; i++) {
+    const addr = XLSX.utils.encode_cell({ r: i + 2, c: 6 });
+    sheet[addr] = { t: 's', v: quality[i] ? `${i + 1}.${String(quality[i]).replace(/^\s*\d+\s*[.、]\s*/, '')}` : '' };
+  }
+  sheet[XLSX.utils.encode_cell({ r: 7, c: 6 })] = { t: 's', v: quantity || '' };
+
+  sheet['!ref'] = `A1:${XLSX.utils.encode_col(maxCol)}${maxRow}`;
+  // 标题行的合并原位保留，块内的合并整体下移一行
+  sheet['!merges'] = (tpl.titleMerges || []).map(m => ({ s: { r: m.s.r, c: m.s.c }, e: { r: m.e.r, c: m.e.c } }))
+    .concat(tpl.block.merges.map(m => ({ s: { r: m.s.r + 1, c: m.s.c }, e: { r: m.e.r + 1, c: m.e.c } })));
+  if (tpl.block.cols) sheet['!cols'] = tpl.block.cols;
+  sheet['!rows'] = [tpl.titleRow].concat(tpl.block.rows);
+
+  return sheet;
+}
+
+// 拼表并序列化成 xlsx 字节
+function buildPerfSheet(tpl, monthNum, quality, quantity) {
+  const sheet = buildPerfSheetData(tpl, monthNum, quality, quantity);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, sheet, `${monthNum}月`);
+  return XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+}
+
+async function writePerfFile(fileName, arrayBuffer) {
+  if (!perfDirHandle) return null;
+  if (!(await ensureDirPermission(perfDirHandle))) return null;
+  const name = await pickFreeAttachName(perfDirHandle, fileName);
+  const handle = await perfDirHandle.getFileHandle(name, { create: true });
+  const writable = await handle.createWritable();
+  await writable.write(new Blob([arrayBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  await writable.close();
+  return name;
+}
+
+/* ---------- 绩效考核弹窗：生成 → 可改 → 写入 ---------- */
+const perfMask = document.getElementById('perfMask');
+perfMask.addEventListener('click', e => { if (e.target === perfMask) perfMask.style.display = 'none'; });
+let perfTplCache = null;     // 本次生成用的模板信息（含克隆源）
+let perfMonthCache = '';     // 本次生成的月份，如 2026-12
+
+function renderPerfQuality(list) {
+  const box = document.getElementById('perfQualityList');
+  box.innerHTML = '';
+  (list || []).forEach(text => {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex; gap:6px; align-items:flex-start; margin-bottom:6px;';
+    const ta = document.createElement('textarea');
+    ta.rows = 2; ta.value = text; ta.className = 'perf-q';
+    ta.style.cssText = 'flex:1; padding:6px 8px; font-size:13px; border:1px solid #b8cdf5; border-radius:6px; font-family:inherit;';
+    row.appendChild(ta);
+    box.appendChild(row);
+  });
+}
+function collectPerfQuality() {
+  return Array.from(document.querySelectorAll('#perfQualityList textarea')).map(el => String(el.value || '').trim());
+}
+
+document.getElementById('btnPerfSheet').addEventListener('click', () => {
+  const months = new Set(records.map(r => String(r.created || '').slice(0, 7)).filter(m => m));
+  months.add(todayStr().slice(0, 7));
+  const list = Array.from(months).sort().reverse();
+  document.getElementById('perfMonth').innerHTML = list.map(m => `<option value="${m}">${m.replace('-', '年')}月</option>`).join('');
+  document.getElementById('perfResultArea').style.display = 'none';
+  document.getElementById('perfFileName').textContent = '';
+  perfMask.style.display = 'flex';
+});
+document.getElementById('btnClosePerf').addEventListener('click', () => { perfMask.style.display = 'none'; });
+
+document.getElementById('btnGeneratePerf').addEventListener('click', async () => {
+  const btn = document.getElementById('btnGeneratePerf');
+  const targetMonth = document.getElementById('perfMonth').value;
+  const monthNum = Number(targetMonth.split('-')[1]);
+  const doneRecords = records.filter(r => String(r.created || '').startsWith(targetMonth) && r.progress === STATUS_DONE);
+  if (!doneRecords.length) { alert(`「${targetMonth}」没有进度为「${STATUS_DONE}」的记录，绩效考核表没有素材。先把这个月做完的事标成「${STATUS_DONE}」再来生成。`); return; }
+
+  btn.textContent = '生成中...'; btn.disabled = true;
+  try {
+    const tpl = await readPerfTemplate();
+    perfTplCache = tpl;
+    perfMonthCache = targetMonth;
+
+    const sampleText = tpl.samples.map(s =>
+      `${s.month} 工作质量：\n${s.quality.map((q, i) => `${i + 1}.${q}`).join('\n')}\n${s.month} 工作数量：${s.quantity || '（空）'}`
+    ).join('\n\n');
+
+    const material = JSON.stringify(doneRecords.map(r => ({ 类型: r.category || '', 内容: r.title, 备注: r.remark || '' })));
+
+    const r1 = redactText(sampleText);
+    const r2 = redactText(material);
+    const prompt = `你是帮她写月度绩效考核表的助手。下面有两份材料：
+【材料一】她本人今年前几个月考核表里「工作质量」「工作数量」的既有写法，用来学习口径、措辞和用词习惯。
+【材料二】她 ${monthNum} 月工作记录里进度为「已完成」的事项（这是本月素材）。
+请据此写出 ${monthNum} 月的考核表内容，只返回 JSON 对象（不要 markdown 代码块、不要解释文字）：
+{
+  "quality": ["5 条，每条一句话，模仿材料一的写法（不加编号前缀、不要出现 1. 2. 这类序号）"],
+  "quantity": "按材料一的写法写一段工作数量：1~3 句，用「1.… 2.…」编号；只写材料二里的工作量信息，材料二没写具体数量就不要编数字"
+}
+【硬性要求】
+1. quality 必须正好 5 条。材料二不足 5 条时，把相近的事项合并、或从不同角度描述同一件事，不得编造材料二里没有的工作。
+2. 用词尽量贴近材料一（如「以旧换新」「资金划付」「审计」「商务局」「银联」「总公司」「技术部」等），写成事项陈述口吻，不要用「本人」「我」。
+3. 材料里的 [[N1]]、[[P1]] 这类代号必须原样保留，不要改写、不要翻译。
+4. 不要输出日期、金额以外的分析或评价，只写做了什么。
+
+【材料一】既有写法：
+${r1.text}
+
+【材料二】${monthNum} 月已完成事项：
+${r2.text}`;
+
+    const data = await callAiJson(prompt);
+    const quality = (Array.isArray(data.quality) ? data.quality : []).slice(0, 5)
+      .map(t => restoreText(String(t == null ? '' : t).replace(/^\s*\d+\s*[.、]\s*/, ''), r1.map).text.trim());
+    while (quality.length < 5) quality.push('');
+    const quantity = restoreText(String(data.quantity || ''), r2.map).text.trim();
+
+    renderPerfQuality(quality);
+    document.getElementById('perfQuantity').value = quantity;
+    document.getElementById('perfResultArea').style.display = 'block';
+    document.getElementById('perfFileName').textContent = `${tpl.sheetName} 版式 → ${monthNum}月 · 共 ${tpl.months} 个月的写法作参考 · 素材 ${doneRecords.length} 条`;
+    showToast('生成好了，检查一下再点「写入绩效表」。', 'info', 4000);
+  } catch (e) {
+    alert('生成绩效表没成功：\n' + e.message);
+  } finally {
+    btn.textContent = '开始生成'; btn.disabled = false;
+  }
+});
+
+document.getElementById('btnWritePerf').addEventListener('click', async () => {
+  if (!perfTplCache) { alert('请先生成内容。'); return; }
+  const btn = document.getElementById('btnWritePerf');
+  btn.textContent = '写入中...'; btn.disabled = true;
+  try {
+    const quality = collectPerfQuality();
+    if (!quality.filter(Boolean).length) { alert('5 条工作质量都是空的，没有内容可写。'); return; }
+    const quantity = document.getElementById('perfQuantity').value.trim();
+    const monthNum = Number(perfMonthCache.split('-')[1]);
+    const buf = buildPerfSheet(perfTplCache, monthNum, quality, quantity);
+    const ym = perfMonthCache.replace('-', '年') + '月';
+    const savedName = await writePerfFile(`附件3：月度绩效量表-${ym}.xlsx`, buf);
+    if (savedName) {
+      showToast(`已写入「${perfDirHandle.name}」：${savedName}`, 'info', 6000);
+    } else if (!perfDirHandle) {
+      alert('还没设置绩效考核保存目录。请到【管理 → 数据与备份 → 设置绩效考核保存目录】选一个文件夹再点写入。');
+    } else {
+      alert('写入失败（可能没给授权）。请重新设置绩效考核保存目录后再试。');
+    }
+  } catch (e) {
+    alert('写入失败：' + e.message);
+  } finally {
+    btn.textContent = '写入绩效表'; btn.disabled = false;
+  }
 });
 
 function readFileAsDataURL(file) {
@@ -344,6 +750,7 @@ async function handleFileInsert(file, isImage) {
       currentAttachments.push({ name: storedName, originalName: file.name, isImage: false, base64: '', stored: true, size: file.size });
     }
     renderAttachmentList();
+    scheduleDraftSave();
     if (storedName) showToast(`已复制到附件库：${storedName}`, 'info', 4000);
   } catch (e) {
     showToast('读取附件失败：' + (e.message || e), 'error', 5000);
@@ -375,6 +782,7 @@ function renderAttachmentList() {
     btn.onclick = () => {
       const removed = currentAttachments.splice(parseInt(btn.dataset.attDel), 1)[0];
       renderAttachmentList();
+      scheduleDraftSave();
       if (removed && removed.stored) showToast('已从记录中移除，附件库里的文件没有删除。', 'info', 5000);
     };
   });
@@ -510,73 +918,228 @@ async function openLocalAttachment(fileName) {
 }
 
 /* ================= AI 功能核心 ================= */
-async function callDeepSeek(promptText) {
-  const apiKey = localStorage.getItem(API_KEY_STORAGE);
-  if (!apiKey) { alert("请先在【管理】->【AI 设置】填入 Key！"); throw new Error("No Key"); }
-  const res = await fetch('https://api.deepseek.com/chat/completions', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
-    body: JSON.stringify({ model: "deepseek-chat", messages: [{ role: "user", content: promptText }], temperature: 0.3 })
+const AI_TIMEOUT_MS = 60000;
+let polishOriginalText = null;
+
+/* ---------- 本地脱敏：发出去之前把号码与人名换成代号 ---------- */
+function redactText(text) {
+  const map = new Map();
+  const seen = new Map();
+  let n = 0;
+  const tokenFor = (orig, kind) => {
+    if (seen.has(orig)) return seen.get(orig);
+    const token = `[[${kind}${++n}]]`;
+    seen.set(orig, token);
+    map.set(token, orig);
+    return token;
+  };
+  let out = String(text == null ? '' : text);
+
+  // 1) 名单里的人名 / 单位（长的先换，避免短词把长词切断）
+  getRedactNames().sort((a, b) => b.length - a.length).forEach(name => {
+    if (name.length < 2 || !out.includes(name)) return;
+    out = out.split(name).join(tokenFor(name, 'N'));
   });
-  if (!res.ok) {
-    let msg = `请求失败（${res.status}）`;
-    if (res.status === 401) msg = 'API Key 无效，请到【管理 → AI 设置】重新填写。';
-    else if (res.status === 402) msg = 'DeepSeek 账户余额不足。';
-    else if (res.status === 429) msg = '请求过于频繁，请稍后再试。';
-    throw new Error(msg);
-  }
-  const data = await res.json();
-  return data.choices[0].message.content.trim();
+  // 2) 身份证 / 银行卡 / 订单号等 12 位以上连续数字（先做，避免被号码规则切碎）
+  out = out.replace(/\d{12,}[Xx]?/g, m => tokenFor(m, 'P'));
+  // 3) 手机号（含 138 1234 5678 这种带空格 / 横线的写法）
+  out = out.replace(/1[3-9]\d(?:[\s\-]?\d{4}){2}/g, m => tokenFor(m, 'P'));
+  // 4) 带区号的固定电话
+  out = out.replace(/0\d{2,3}[\s\-]?\d{7,8}/g, m => tokenFor(m, 'P'));
+
+  return { text: out, map };
 }
 
-// AI 解析填表
+// 把 AI 返回内容里的代号换回真值；返回 missing = 没能还原的唯一代号个数
+function restoreText(text, map) {
+  const out = String(text == null ? '' : text);
+  const missingKeys = new Set();
+  const restored = out.replace(/\[\[\s*([A-Za-z]?)\s*([0-9]+)\s*\]\]/g, (m, kind, num) => {
+    const key = `[[${String(kind || '').toUpperCase()}${num}]]`;
+    if (map && map.has(key)) return map.get(key);
+    missingKeys.add(key);
+    return m;
+  });
+  return { text: restored, missing: missingKeys.size };
+}
+
+async function callDeepSeek(promptText, maxTokens = 2000) {
+  const apiKey = localStorage.getItem(API_KEY_STORAGE);
+  if (!apiKey) throw new Error('还没有填 API Key：请到【管理 → AI 设置】填写后再用 AI 功能。');
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), AI_TIMEOUT_MS);
+  try {
+    const res = await fetch('https://api.deepseek.com/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+      body: JSON.stringify({ model: "deepseek-chat", messages: [{ role: "user", content: promptText }], temperature: 0.3, max_tokens: maxTokens, stream: false }),
+      signal: ctrl.signal
+    });
+    if (!res.ok) {
+      let msg = `请求失败（${res.status}）`;
+      if (res.status === 401) msg = 'API Key 无效，请到【管理 → AI 设置】重新填写。';
+      else if (res.status === 402) msg = 'DeepSeek 账户余额不足。';
+      else if (res.status === 429) msg = '请求过于频繁，请稍后再试。';
+      throw new Error(msg);
+    }
+    let data;
+    try { data = await res.json(); } catch (e) { throw new Error('AI 返回的内容读不出来，请重试一次。'); }
+    const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+    if (!content) throw new Error('AI 没有返回内容，请重试一次。');
+    return String(content).trim();
+  } catch (err) {
+    if (err && err.name === 'AbortError') throw new Error(`等了 ${Math.round(AI_TIMEOUT_MS / 1000)} 秒还没响应，已自动停下。请检查网络后重试。`);
+    if (err instanceof TypeError) throw new Error('连不上 DeepSeek 服务器（断网或网络被拦截）。这只是 AI 功能不可用，你手工记录的保存不受影响。');
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// AI 返回的 JSON 常带 markdown 尾巴，这里做一层容错
+function parseAiJson(raw) {
+  const s = String(raw || '').replace(/```json/gi, '').replace(/```/g, '').trim();
+  try { return JSON.parse(s); } catch (e) { /* 继续尝试截取花括号 */ }
+  const start = s.indexOf('{'), end = s.lastIndexOf('}');
+  if (start >= 0 && end > start) {
+    try { return JSON.parse(s.slice(start, end + 1)); } catch (e) { /* 落到下面抛错 */ }
+  }
+  throw new Error('AI 返回的不是能用的 JSON，请重试一次（也可以把这段文字拆短一点再解析）。');
+}
+
+// 解析 JSON，失败了自动重试一次（只多花一次请求，不改任何已有内容）
+async function callAiJson(prompt) {
+  const first = await callDeepSeek(prompt);
+  try {
+    return parseAiJson(first);
+  } catch (e) {
+    showToast('AI 第一次没按格式返回，正在自动重试一次…', 'info', 3000);
+    const second = await callDeepSeek(prompt + '\n\n【再次提醒】只输出 JSON 对象本身，不要任何解释文字、不要 markdown 代码块。');
+    return parseAiJson(second);
+  }
+}
+
+function renderAiSubtaskDrafts(list) {
+  const box = document.getElementById('aiSubtaskList');
+  const area = document.getElementById('aiSubtaskArea');
+  box.innerHTML = '';
+  (list || []).forEach(text => {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex; gap:6px; align-items:center; margin-bottom:6px;';
+    const input = document.createElement('input');
+    input.type = 'text'; input.value = text; input.className = 'inline-input';
+    input.style.cssText = 'flex:1; padding:5px 8px; font-size:13px;';
+    const del = document.createElement('button');
+    del.type = 'button'; del.textContent = '×'; del.className = 'btn danger';
+    del.style.cssText = 'border:none; padding:2px 8px;';
+    del.onclick = () => { row.remove(); if (!box.children.length) area.style.display = 'none'; scheduleDraftSave(); };
+    row.appendChild(input); row.appendChild(del);
+    box.appendChild(row);
+  });
+  area.style.display = box.children.length ? 'block' : 'none';
+}
+
+// AI 解析：文字只出对比，分类等直接填表单
 document.getElementById('btnAiParseForm').addEventListener('click', async () => {
   const titleEl = document.getElementById('fTitle');
-  const text = titleEl.value.trim();
-  if (!text) { alert("请先输入内容！"); return; }
+  const raw = titleEl.value.trim();
+  if (!raw) { alert('请先在「工作内容」里写下要整理的文字。'); return; }
   const btn = document.getElementById('btnAiParseForm');
-  btn.textContent = "解析中..."; btn.disabled = true;
+  btn.textContent = '解析中...'; btn.disabled = true;
 
   const availableCategories = options.category.join('、');
-  const prompt = `你是一个智能解析助手。请从以下文本中提取工作信息，并返回严格的 JSON 格式（不要包含任何 markdown 代码块，直接输出 JSON 字符串）：
+  const r = redactText(raw);
+  const styleHint = getPrompt('polish').trim();
+  const prompt = `你是工作记录整理助手。请从下面这段口语化文字里提取信息，只返回 JSON 对象（不要 markdown 代码块、不要任何解释文字）：
 {
-  "title": "提取或润色后的工作内容",
-  "category": "从以下选项中选择最匹配的一个：${availableCategories}",
-  "priority": "必须是：紧急、一般、长期 中的一个",
-  "due": "识别出的具体日期，格式为 YYYY-MM-DD，如果没提到日期填 null",
-  "remark": "提取到的其他补充说明，没有则填空"
+  "title": "把这段文字改写成正式的书面工作记录，保持原意；不得丢掉日期、单据号、金额、渠道名、人名；[[N1]]、[[P1]] 这类代号必须原样保留，不要翻译、不要改写",
+  "category": "只能从这些工作类型里选一个最匹配的：${availableCategories}",
+  "priority": "只能是「紧急」或「一般」。只有原文出现紧急、抓紧、着急、催、马上、立刻、今天就办这类字样才填「紧急」，其余一律填「一般」",
+  "due": "只填原文明确写出的具体年月日，格式 YYYY-MM-DD（例如 2025-12-24、12月24日→2025-12-24）；原文没写、或只是「下周三 / 月底前 / 尽快 / 过两天」这类模糊说法，一律填 null",
+  "remark": "原文里除了工作内容和日期以外的补充说明；没有就填空字符串",
+  "subtasks": ["原文明确列出的步骤、环节或子项，每项压成一句短话；没有列出就返回空数组"]
 }
-待解析文本：\n\n${text}`;
+${styleHint ? `\n【文字改写风格参考（只用于 title 字段的风格，不影响 JSON 结构，仍必须只返回 JSON）】\n${styleHint}\n` : ''}
+待整理文字：
+${r.text}`;
 
   try {
-    const result = await callDeepSeek(prompt);
-    const jsonStr = result.replace(/```json/gi, '').replace(/```/g, '').trim();
-    const data = JSON.parse(jsonStr);
+    const data = await callAiJson(prompt);
 
-    if (data.title) titleEl.value = data.title;
-    if (data.category && options.category.includes(data.category)) document.getElementById('fCategory').value = data.category;
-    if (data.priority && options.priority.includes(data.priority)) document.getElementById('fPriority').value = data.priority;
-    if (data.due) document.getElementById('fDue').value = String(data.due).slice(0, 10);
-    if (data.remark) document.getElementById('fRemark').value = data.remark;
+    // 分类 / 紧急 / 截止 / 备注 / 子任务：直接填表单
+    if (data.category && options.category.includes(String(data.category))) {
+      document.getElementById('fCategory').value = String(data.category);
+    }
+    const wanted = String(data.priority || '').includes('紧急') ? '紧急' : '一般';
+    document.getElementById('fPriority').value = options.priority.includes(wanted) ? wanted : firstOf(options.priority);
+
+    const dueVal = String(data.due || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dueVal) && !isNaN(new Date(dueVal + 'T00:00:00'))) {
+      document.getElementById('fDue').value = dueVal;
+    }
+
+    const remarkEl = document.getElementById('fRemark');
+    if (String(remarkEl.value || '').trim() === '' && data.remark) {
+      remarkEl.value = restoreText(data.remark, r.map).text.trim();
+    }
+
+    const subs = Array.isArray(data.subtasks) ? data.subtasks : [];
+    const subLines = subs
+      .map(t => restoreText(String(t == null ? '' : t).replace(/^\s*[-•·*]?\s*/, ''), r.map).text.trim())
+      .filter(Boolean);
+    if (subLines.length) renderAiSubtaskDrafts(subLines);
+
+    // 文字：只出对比，点「用润色后」才会改表单
+    const title = String(data.title || '').trim();
+    const rt = restoreText(title, r.map);
+    if (!title) {
+      showToast('AI 没有返回改写后的文字，分类等信息已经填好了。', 'error', 6000);
+    } else if (rt.missing) {
+      alert(`AI 把 ${rt.missing} 个代号弄丢了，没法安全换回真名或号码，所以这次不改动你的原文。\n分类等信息已经填好，文字请手工处理。`);
+    } else {
+      document.getElementById('polishOriginal').value = raw;
+      document.getElementById('polishResult').value = rt.text;
+      document.getElementById('polishMask').style.display = 'flex';
+    }
+    scheduleDraftSave();
   } catch (e) {
-    alert("智能解析失败，可能是 AI 返回格式有误或网络异常。\n" + e.message);
+    alert('AI 解析没成功：\n' + e.message + '\n\n你的原文没有被改动，可以重试或直接手工填。');
   } finally {
-    btn.textContent = "✨ 智能解析"; btn.disabled = false;
+    btn.textContent = '✨ AI 解析'; btn.disabled = false;
   }
 });
 
-// AI 润色
-document.getElementById('btnAiPolishForm').addEventListener('click', async () => {
-  const titleEl = document.getElementById('fTitle');
-  const text = titleEl.value.trim();
-  if (!text) { alert("请输入内容！"); return; }
-  const btn = document.getElementById('btnAiPolishForm');
-  btn.textContent = "处理中..."; btn.disabled = true;
-  try {
-    const result = await callDeepSeek(`${getPrompt('polish')}\n\n${text}`);
-    titleEl.value = result;
-  } catch (e) { alert(e.message); } finally { btn.textContent = "✨ AI 润色"; btn.disabled = false; }
+document.getElementById('btnPolishApply').onclick = () => {
+  const before = document.getElementById('polishOriginal').value;
+  const after = document.getElementById('polishResult').value.trim();
+  if (!after) { showToast('结果是空的，没有替换。', 'error', 3000); return; }
+  document.getElementById('fTitle').value = after;
+  polishOriginalText = before;
+  document.getElementById('btnPolishUndo').style.display = 'inline-block';
+  document.getElementById('polishMask').style.display = 'none';
+  showToast('已采用改写后的文字，点「↩ 还原原文」可以退回。', 'info', 4000);
+  scheduleDraftSave();
+};
+document.getElementById('btnClosePolish').onclick = () => {
+  document.getElementById('polishMask').style.display = 'none';
+  showToast('已保留你原来的文字，分类等信息不变。', 'info', 3000);
+};
+document.getElementById('polishMask').addEventListener('click', e => {
+  if (e.target.id === 'polishMask') {
+    document.getElementById('polishMask').style.display = 'none';
+    showToast('已保留你原来的文字，分类等信息不变。', 'info', 3000);
+  }
 });
+document.getElementById('btnPolishUndo').onclick = () => {
+  if (polishOriginalText == null) return;
+  document.getElementById('fTitle').value = polishOriginalText;
+  polishOriginalText = null;
+  document.getElementById('btnPolishUndo').style.display = 'none';
+  showToast('已还原为改写前的内容。', 'info', 2500);
+  scheduleDraftSave();
+};
+document.getElementById('btnClearAiSubtasks').onclick = () => { renderAiSubtaskDrafts([]); scheduleDraftSave(); };
 
 // AI 月度总结
 const summaryMask = document.getElementById('aiSummaryMask');
@@ -599,16 +1162,37 @@ document.getElementById('btnGenerateSummary').addEventListener('click', async ()
     grouped[cat].push({ 内容: r.title, 进度: r.progress, 备注: r.remark, 子任务: (r.subtasks || []).map(s => (s.done ? '已' : '未') + s.text).join('；') });
   });
 
-  let promptPrefix = getPrompt('summary').replace('X月', targetMonth.replace('-', '年'));
+  // 月份标题由代码直接拼，别再靠替换，避免少一个「月」字
+  const [yy, mm] = targetMonth.split('-');
+  const monthLabel = `${yy}年${Number(mm)}月`;
+  let promptPrefix = getPrompt('summary').replace(/X月/g, monthLabel);
+  // 她改过的提示词里可能没有「X月」这个占位，补一行月份，免得汇报里没有月份
+  if (promptPrefix.indexOf(monthLabel) < 0) promptPrefix = `本次汇报月份：${monthLabel}\n\n${promptPrefix}`;
+
   let corpus = getPrompt('corpus');
   if (corpus) promptPrefix += `\n\n【重要要求：请严格模仿以下我的历史汇报风格】：\n${corpus}\n\n`;
 
-  const prompt = `${promptPrefix}数据：\n${JSON.stringify(grouped)}`;
+  promptPrefix += `\n\n【硬性要求】\n1. 「工作分类汇报」只写数据里进度为「已完成」或「进行中」的事项：进度「已完成」的按成果写，进度「进行中」的按“正在推进”写，不要写成已完成。\n2. 「下一步计划」只能来自数据里进度为「未开始」或「进行中」的事项，不得编造数据里没有的内容；一条都没有就写「无」。\n3. 数据里的 [[N1]]、[[P1]] 这类代号原样保留，不要改写、不要翻译。\n\n`;
+
+  const r = redactText(JSON.stringify(grouped));
+  const prompt = `${promptPrefix}数据：\n${r.text}`;
 
   const btn = document.getElementById('btnGenerateSummary');
   btn.textContent = "生成中..."; btn.disabled = true;
   document.getElementById('summaryResultArea').style.display = 'block';
-  try { document.getElementById('summaryResult').value = await callDeepSeek(prompt); } catch (e) { document.getElementById('summaryResult').value = e.message; }
+  try {
+    const raw = await callDeepSeek(prompt, 4000);
+    const rr = restoreText(raw, r.map);
+    document.getElementById('summaryResult').value = rr.text;
+    if (rr.missing) showToast(`有 ${rr.missing} 个代号没能换回真值，请自己核对一下。`, 'error', 8000);
+    let savedName = null;
+    try { savedName = await writeSummaryFile(targetMonth, rr.text); } catch (e) { console.log('写入月度总结失败', e); }
+    if (savedName) showToast(`已保存到「${reportDirHandle.name}」：${savedName}`, 'info', 6000);
+    else if (!reportDirHandle) showToast('还没设置保存目录，结果只在窗口里；请先「一键复制」，或到【管理 → 数据与备份】设置月度总结保存目录。', 'error', 8000);
+    else showToast('写入保存目录失败（可能没给授权），请先「一键复制」或重新设置目录。', 'error', 8000);
+  } catch (e) {
+    document.getElementById('summaryResult').value = e.message;
+  }
   btn.textContent = "开始生成"; btn.disabled = false;
 });
 document.getElementById('btnCopySummary').addEventListener('click', () => {
@@ -1013,43 +1597,188 @@ document.getElementById('searchInput').addEventListener('input', () => {
   });
 });
 
+/* ================= 草稿防丢（弹窗误关也不丢内容） ================= */
+let draftTimer = null;
+
+function readDraft() {
+  try { return JSON.parse(localStorage.getItem(DRAFT_KEY)); } catch (e) { return null; }
+}
+function collectFormDraft() {
+  const v = id => { const el = document.getElementById(id); return el ? el.value : ''; };
+  // 只记已存进附件库的附件（靠文件名引用，恢复后仍能打开）；没入库的图片带 base64 太大，不入草稿
+  const keptAtt = currentAttachments.filter(a => a.stored);
+  return {
+    title: v('fTitle'), category: v('fCategory'), priority: v('fPriority'),
+    progress: v('fProgress'), due: v('fDue'), remark: v('fRemark'),
+    subtasks: Array.from(document.querySelectorAll('#aiSubtaskList input')).map(el => String(el.value || '').trim()).filter(Boolean),
+    attachments: keptAtt.map(a => ({ name: a.name, originalName: a.originalName, isImage: !!a.isImage, stored: true, size: a.size })),
+    droppedAttachments: currentAttachments.length - keptAtt.length,
+    savedAt: Date.now()
+  };
+}
+function isDraftEmpty(d) {
+  if (!d) return true;
+  return !String(d.title || '').trim() && !String(d.remark || '').trim()
+    && !(Array.isArray(d.subtasks) && d.subtasks.length)
+    && !(Array.isArray(d.attachments) && d.attachments.length);
+}
+function saveDraftNow() {
+  if (modalMask.style.display === 'none') return;
+  const d = collectFormDraft();
+  if (isDraftEmpty(d)) { localStorage.removeItem(DRAFT_KEY); return; }
+  localStorage.setItem(DRAFT_KEY, JSON.stringify(d));
+}
+function scheduleDraftSave() {
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(saveDraftNow, 400);
+}
+function clearDraft() { clearTimeout(draftTimer); localStorage.removeItem(DRAFT_KEY); }
+
+function hideDraftBar() { const el = document.getElementById('draftBar'); if (el) el.style.display = 'none'; }
+function showDraftBar(d) {
+  const el = document.getElementById('draftBar');
+  if (!el) return;
+  let msg = d && d.savedAt
+    ? `已填回上次没保存的内容（保存于 ${new Date(d.savedAt).toLocaleString('zh-CN', { hour12: false })}）`
+    : '已填回上次没保存的内容';
+  const dropped = d && d.droppedAttachments ? Number(d.droppedAttachments) : 0;
+  if (dropped > 0) msg += `；有 ${dropped} 个没进附件库的文件没能恢复，请重新插入`;
+  document.getElementById('draftBarText').textContent = msg;
+  el.style.display = 'flex';
+}
+function setSelectIfExists(id, val) {
+  const el = document.getElementById(id);
+  if (!el || val == null || val === '') return;
+  if (Array.from(el.options).some(o => o.value === String(val))) el.value = String(val);
+}
+function applyDraftToForm(d) {
+  document.getElementById('fTitle').value = d.title || '';
+  setSelectIfExists('fCategory', d.category);
+  setSelectIfExists('fPriority', d.priority);
+  setSelectIfExists('fProgress', d.progress);
+  if (d.due) document.getElementById('fDue').value = d.due;
+  document.getElementById('fRemark').value = d.remark || '';
+  currentAttachments = (Array.isArray(d.attachments) ? d.attachments : []).map(a => Object.assign({}, a, { base64: '' }));
+  renderAttachmentList();
+  renderAiSubtaskDrafts(Array.isArray(d.subtasks) ? d.subtasks : []);
+}
+
 /* ================= 弹窗与新增 ================= */
 const modalMask = document.getElementById('modalMask');
 const workForm = document.getElementById('workForm');
 
-function openModal() {
-  workForm.reset(); document.getElementById('fId').value = ''; document.getElementById('modalTitle').textContent = '新增工作';
+function resetFormFields() {
+  document.getElementById('fTitle').value = '';
+  document.getElementById('fRemark').value = '';
   fillSelect(document.getElementById('fCategory'), options.category, firstOf(options.category));
   fillSelect(document.getElementById('fPriority'), options.priority, options.priority.includes('一般') ? '一般' : firstOf(options.priority));
   fillSelect(document.getElementById('fProgress'), options.progress, firstOf(options.progress) || '未开始');
   document.getElementById('fDue').value = getDefaultDueDate();
   currentAttachments = []; renderAttachmentList();
+  polishOriginalText = null;
+  document.getElementById('btnPolishUndo').style.display = 'none';
+  renderAiSubtaskDrafts([]);
+}
+
+function openModal() {
+  workForm.reset(); document.getElementById('fId').value = ''; document.getElementById('modalTitle').textContent = '新增工作';
+  resetFormFields();
+  const d = readDraft();
+  if (d && !isDraftEmpty(d)) { applyDraftToForm(d); showDraftBar(d); }
+  else { hideDraftBar(); }
   modalMask.style.display = 'flex'; document.getElementById('fTitle').focus();
 }
-document.getElementById('btnCancel').onclick = () => modalMask.style.display = 'none';
-modalMask.addEventListener('click', e => { if (e.target === modalMask) modalMask.style.display = 'none'; });
+
+// 关弹窗前先确认：有内容就不许悄悄关掉
+function requestCloseModal() {
+  if (isDraftEmpty(collectFormDraft())) { clearDraft(); modalMask.style.display = 'none'; return; }
+  if (!confirm('这条还没保存，确定放弃吗？\n\n点「确定」会关掉弹窗并清掉草稿。')) return;
+  clearDraft(); hideDraftBar();
+  modalMask.style.display = 'none';
+}
+
+document.getElementById('btnCancel').onclick = requestCloseModal;
+document.getElementById('btnDraftDiscard').onclick = () => {
+  clearDraft(); hideDraftBar(); resetFormFields();
+  showToast('已清空草稿，可以重新填。', 'info', 3000);
+};
+// 点弹窗外不再关闭（误点不再丢内容）
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  const polish = document.getElementById('polishMask');
+  if (polish && polish.style.display !== 'none') {
+    polish.style.display = 'none';
+    showToast('已保留你原来的文字，分类等信息不变。', 'info', 3000);
+    return;
+  }
+  if (modalMask.style.display !== 'none') { requestCloseModal(); return; }
+  const perf = document.getElementById('perfMask');
+  if (perf && perf.style.display !== 'none') { perf.style.display = 'none'; return; }
+  if (manageModalMask.style.display !== 'none') manageModalMask.style.display = 'none';
+});
+['fTitle', 'fCategory', 'fPriority', 'fProgress', 'fDue', 'fRemark'].forEach(id => {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.addEventListener('input', scheduleDraftSave);
+  el.addEventListener('change', scheduleDraftSave);
+});
+document.getElementById('aiSubtaskList').addEventListener('input', scheduleDraftSave);
+
+// 本地字面相似度（二元组 Dice 系数），用来先免费筛一遍，AI 只处理中间的模糊区间
+function titleBigrams(text) {
+  const t = String(text || '').replace(/[\s，,。.、；;：:！!？?（）()【】\[\]“”"'’_-]+/g, '').toLowerCase();
+  const out = [];
+  for (let i = 0; i < t.length - 1; i++) out.push(t.slice(i, i + 2));
+  if (!out.length && t) out.push(t);
+  return out;
+}
+function titleSimilarity(a, b) {
+  const A = titleBigrams(a), B = titleBigrams(b);
+  if (!A.length || !B.length) return 0;
+  const map = new Map();
+  A.forEach(g => map.set(g, (map.get(g) || 0) + 1));
+  let hit = 0;
+  B.forEach(g => {
+    const c = map.get(g);
+    if (c) { hit++; map.set(g, c - 1); }
+  });
+  return (2 * hit) / (A.length + B.length);
+}
+
+const DUP_HIT = 0.6;   // 只在这个相似度以上提示，纯本地判断，不发请求
+const DUP_ASK = 0.35;  // 低于这个相似度就不必算
+function checkDuplicateOnSave(title) {
+  const scored = records
+    .map(r => ({ title: String(r.title || ''), sim: titleSimilarity(title, r.title) }))
+    .filter(x => x.sim >= DUP_ASK)
+    .sort((a, b) => b.sim - a.sim)
+    .slice(0, 5);
+  if (!scored.length) return;
+
+  if (scored[0].sim >= DUP_HIT) {
+    showToast(`提示：与已有记录「${scored[0].title.slice(0, 16)}」很像（相似度 ${Math.round(scored[0].sim * 100)}%），请确认是不是同一件事。`, 'info', 6000);
+  }
+}
 
 workForm.onsubmit = e => {
   e.preventDefault();
+  const subtasks = Array.from(document.querySelectorAll('#aiSubtaskList input'))
+    .map(el => String(el.value || '').trim())
+    .filter(Boolean)
+    .map(text => ({ id: uid(), text, done: false }));
   const data = {
     title: document.getElementById('fTitle').value.trim(), category: document.getElementById('fCategory').value,
     priority: document.getElementById('fPriority').value, progress: document.getElementById('fProgress').value,
     due: document.getElementById('fDue').value, remark: document.getElementById('fRemark').value.trim(),
-    subtasks: [], attachments: currentAttachments, created: todayStr(), timestamp: Date.now()
+    subtasks, attachments: currentAttachments, created: todayStr(), timestamp: Date.now()
   };
   if (!data.title) return;
 
-  // 静默查重逻辑（非阻塞，未配置 Key 时不发请求，避免弹窗打扰）
-  const recentRecords = records.filter(r => String(r.title || '').includes(data.title.slice(0, 4)) || data.title.includes(String(r.title || '').slice(0, 4))).slice(0, 5);
-  if (recentRecords.length > 0 && localStorage.getItem(API_KEY_STORAGE)) {
-    const checkPrompt = `你是查重助手。新任务是："${data.title}"。历史类似任务有：${recentRecords.map(r => r.title).join('、')}。它们说的是同一件事吗？只回答“重复”或“不重复”。`;
-    callDeepSeek(checkPrompt).then(res => {
-      if (res.includes('重复') && !res.includes('不重复')) showToast('提示：这条新任务似乎与历史记录重复，请检查。', 'info', 5000);
-    }).catch(() => {});
-  }
+  checkDuplicateOnSave(data.title);
 
   records.push(normalizeRecord({ id: uid(), ...data }));
-  saveData(); modalMask.style.display = 'none'; renderCalendar(); render();
+  saveData(); clearDraft(); hideDraftBar();
+  modalMask.style.display = 'none'; renderCalendar(); render();
 };
 
 /* ================= 管理面板 ================= */
@@ -1075,7 +1804,10 @@ function renderManageTabs() {
   document.getElementById('promptSettingsArea').style.display = isPrompt ? 'block' : 'none';
   document.getElementById('dataSettingsArea').style.display = isData ? 'block' : 'none';
 
-  if (isAi) document.getElementById('apiKeyInput').value = localStorage.getItem(API_KEY_STORAGE) || '';
+  if (isAi) {
+    document.getElementById('apiKeyInput').value = localStorage.getItem(API_KEY_STORAGE) || '';
+    document.getElementById('redactNamesInput').value = localStorage.getItem(REDACT_KEY) || '';
+  }
   if (isPrompt) {
     document.getElementById('promptPolish').value = getPrompt('polish');
     document.getElementById('promptCorpus').value = getPrompt('corpus');
@@ -1087,12 +1819,24 @@ document.getElementById('manageTabs').addEventListener('click', e => {
   manageTab = btn.dataset.tab; renderManageTabs(); renderManageList();
 });
 
-document.getElementById('btnSaveApiKey').onclick = () => { localStorage.setItem(API_KEY_STORAGE, document.getElementById('apiKeyInput').value.trim()); showToast('API Key 已保存', 'info', 2500); };
+document.getElementById('btnSaveApiKey').onclick = () => {
+  const key = document.getElementById('apiKeyInput').value.trim();
+  if (key) { localStorage.setItem(API_KEY_STORAGE, key); showToast('API Key 已保存（只在本机浏览器里）', 'info', 2500); }
+  else { localStorage.removeItem(API_KEY_STORAGE); showToast('API Key 已清除', 'info', 2500); }
+};
 document.getElementById('btnSavePrompts').onclick = () => {
   savePrompt('polish', document.getElementById('promptPolish').value.trim());
   savePrompt('corpus', document.getElementById('promptCorpus').value.trim());
   savePrompt('summary', document.getElementById('promptSummary').value.trim());
+  markSettingsSaved();
+  if (fileHandle) saveToFile().catch(() => {});
   showToast('提示词已保存', 'info', 2500);
+};
+document.getElementById('btnSaveRedactNames').onclick = () => {
+  setRedactNames(document.getElementById('redactNamesInput').value);
+  markSettingsSaved();
+  if (fileHandle) saveToFile().catch(() => {});
+  showToast('不外发名单已保存，下次 AI 解析/月报就按这个名单遮人名。', 'info', 3500);
 };
 
 /* ================= 数据同步 ================= */
@@ -1136,14 +1880,22 @@ document.getElementById('importFile').onchange = (e) => {
   reader.onload = (event) => {
     try {
       const parsed = JSON.parse(event.target.result);
-      if (!Array.isArray(parsed)) { alert('数据格式不正确'); return; }
-      const importedData = normalizeRecords(parsed);
+      // 兼容两种格式：旧版纯记录数组 / 新版带设置的对象
+      let imported = null; let settingsApplied = false;
+      if (Array.isArray(parsed)) {
+        imported = normalizeRecords(parsed);
+      } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.records)) {
+        imported = normalizeRecords(parsed.records);
+        settingsApplied = applySettingsFromFile({
+          options: parsed.options, prompts: parsed.prompts, redactNames: parsed.redactNames
+        });
+      } else { alert('数据格式不正确'); return; }
 
       const existingIds = new Set(records.map(r => r.id));
       const existingKeys = new Set(records.map(r => recordKey(r)));
       let addedCount = 0;
 
-      importedData.forEach(newRec => {
+      imported.forEach(newRec => {
         const key = recordKey(newRec);
         if (existingIds.has(newRec.id) || existingKeys.has(key)) return;
         records.push(newRec);
@@ -1152,9 +1904,13 @@ document.getElementById('importFile').onchange = (e) => {
         addedCount++;
       });
 
+      const settingTip = settingsApplied ? '（文件里的类型/紧急/进度、提示词、不外发名单也已一并导入）' : '';
       if (addedCount > 0) {
         saveData(); renderCalendar(); refreshOptionSelects(); render();
-        alert(`成功导入 ${addedCount} 条新数据！已跳过 ${importedData.length - addedCount} 条重复记录。`);
+        alert(`成功导入 ${addedCount} 条新数据！已跳过 ${imported.length - addedCount} 条重复记录。${settingTip}`);
+      } else if (settingsApplied) {
+        saveData(); refreshOptionSelects(); render();
+        alert(`没有新记录（全部重复），但设置项已导入。${settingTip}`);
       } else {
         alert("未发现新数据（全部重复）。");
       }
@@ -1186,7 +1942,7 @@ function renderManageList() {
       if (options[manageTab].length <= 1) { showToast('至少保留一项，不能全部删除。', 'error', 3000); return; }
       if (confirm('确定删除？')) {
         options[manageTab].splice(parseInt(b.dataset.delIdx), 1);
-        saveOptions(options); renderManageList(); refreshOptionSelects(); render();
+        saveSettings(); renderManageList(); refreshOptionSelects(); render();
       }
     };
   });
@@ -1194,13 +1950,13 @@ function renderManageList() {
 document.getElementById('btnAddItem').onclick = () => {
   const name = document.getElementById('newItemInput').value.trim(); if (!name) return;
   if (options[manageTab].includes(name)) { alert('已存在'); return; }
-  options[manageTab].push(name); saveOptions(options); document.getElementById('newItemInput').value = ''; renderManageList(); refreshOptionSelects(); render();
+  options[manageTab].push(name); saveSettings(); document.getElementById('newItemInput').value = ''; renderManageList(); refreshOptionSelects(); render();
 };
 document.getElementById('btnCloseManage').onclick = () => manageModalMask.style.display = 'none';
 manageModalMask.addEventListener('click', e => { if (e.target === manageModalMask) manageModalMask.style.display = 'none'; });
 
 /* ================= 启动 ================= */
-Promise.all([initDataFile(), initAttachDir()]).then(() => {
+Promise.all([initDataFile(), initAttachDir(), initReportDir(), initPerfHandles()]).then(() => {
   refreshOptionSelects();
   renderCalendar(); restoreFilters(); render();
   checkDailyReminder();
