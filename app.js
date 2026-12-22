@@ -301,6 +301,17 @@ function updateDataFileUI() {
     if (reBtn) reBtn.style.display = 'none';
     if (unBtn) unBtn.style.display = 'none';
   }
+  // 顶部提示条：仅在「需要重新授权」时出现，点一下即连接
+  const banner = document.getElementById('dataFileBanner');
+  if (banner) {
+    if (pendingDataHandle) {
+      const nm = document.getElementById('dataFileBannerName');
+      if (nm) nm.textContent = pendingDataHandle.name;
+      banner.style.display = 'flex';
+    } else {
+      banner.style.display = 'none';
+    }
+  }
 }
 
 function saveData() {
@@ -1926,7 +1937,7 @@ document.getElementById('btnExportJson').onclick = async () => {
 };
 
 // 浏览器重启后权限退回：点一下重新授权并把文件读回来（合并，不覆盖）
-document.getElementById('btnReconnectData').onclick = async () => {
+async function reconnectDataFile() {
   if (!pendingDataHandle) return;
   try {
     const p = await pendingDataHandle.requestPermission({ mode: 'readwrite' });
@@ -1938,7 +1949,9 @@ document.getElementById('btnReconnectData').onclick = async () => {
     updateDataFileUI();
     showToast('已连接数据文件，并把它与当前记录合并了。', 'info', 4000);
   } catch (e) { showToast('重新授权失败：' + (e.message || e), 'error', 5000); }
-};
+}
+document.getElementById('btnReconnectData').onclick = reconnectDataFile;
+document.getElementById('dataFileBanner').onclick = reconnectDataFile;
 
 // 断开绑定：本页面不再读写那个数据文件（文件本身不动）
 document.getElementById('btnUnbindData').onclick = async () => {

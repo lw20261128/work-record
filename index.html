@@ -25,6 +25,11 @@
       </div>
     </header>
 
+    <div id="dataFileBanner" style="display:none; cursor:pointer; align-items:center; justify-content:center; gap:8px; background:#fff7e6; border:1px solid #ffd591; color:#874d00; padding:10px 14px; border-radius:8px; margin:12px 0; font-size:13px;">
+      <span>⚠️ 数据文件「<b id="dataFileBannerName"></b>」需要重新授权（浏览器重启后会这样），没连上时不会自动读写它。</span>
+      <span style="background:#fa8c16; color:#fff; padding:3px 10px; border-radius:6px; font-weight:600; white-space:nowrap;">🔗 点此连接</span>
+    </div>
+
     <section class="quick-add">
       <input id="quickInput" type="text" placeholder="快捷录入：输入工作内容，回车即存" />
       <button id="btnQuickSave" class="btn primary">保存</button>
