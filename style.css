@@ -108,8 +108,8 @@ th, td {
 }
 th:last-child, td:last-child { border-right: none; }
 
-th { 
-  background: #f2f4f7; font-weight: 600; color: #475467; 
+th {
+  background: #f2f4f7; font-weight: 600; color: #475467; text-align: center;
   position: sticky; top: 0; border-bottom: 2px solid #d0d5dd; white-space: nowrap;
 }
 
@@ -137,7 +137,9 @@ tr.soon td.title-cell::before { content: "⏳ "; }
 .subtask-list { margin-top: 4px; display: none; }
 .subtask-list.open { display: block; }
 .subtask-item { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+.subtask-item .st-no { flex: none; min-width: 16px; text-align: right; color: #98a2b3; }
 .subtask-item.done span { text-decoration: line-through; color: #98a2b3; }
+.subtask-item.done .st-no { text-decoration: none; }
 
 .tag { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 12px; line-height: 1.6; }
 .tag.urgent { background: #fef3f2; color: #d92d20; }

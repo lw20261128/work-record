@@ -33,6 +33,7 @@ let records = [];
 let options = loadOptions();
 let savedFilters = loadFilters();
 let fileHandle = null;
+let pendingDataHandle = null;
 let attachDirHandle = null;
 let currentAttachments = [];
 let visibleIds = new Set();
@@ -122,6 +123,13 @@ function setHandle(db, key, val) {
     tx.oncomplete = () => resolve();
   });
 }
+function delHandle(db, key) {
+  return new Promise((resolve) => {
+    const tx = db.transaction('handles', 'readwrite');
+    tx.objectStore('handles').delete(key);
+    tx.oncomplete = () => resolve();
+  });
+}
 
 /* ================= 数据规范化与存取 ================= */
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
@@ -156,6 +164,22 @@ function readLocalRecords() {
   } catch { return []; }
 }
 function newestTs(arr) { return arr.reduce((m, r) => Math.max(m, Number(r.timestamp) || 0), 0); }
+
+// 记录合并：并集、按 id 或「创建日+标题」去重；同一事项两边都有时取时间戳较新的一份
+function mergeRecordLists(base, extra) {
+  const out = (base || []).slice();
+  const byId = new Map(out.map(r => [r.id, r]));
+  const byKey = new Map(out.map(r => [recordKey(r), r]));
+  (extra || []).forEach(r => {
+    const hit = byId.get(r.id) || byKey.get(recordKey(r));
+    if (hit) {
+      if ((Number(r.timestamp) || 0) > (Number(hit.timestamp) || 0)) Object.assign(hit, r);
+      return;
+    }
+    out.push(r); byId.set(r.id, r); byKey.set(recordKey(r), r);
+  });
+  return out;
+}
 
 async function readFileData() {
   if (!fileHandle) return null;
@@ -219,6 +243,28 @@ function applySettingsFromFile(data) {
   return changed;
 }
 
+// 读绑定的数据文件，把「文件里的设置/记录」与「浏览器缓存」合并（不覆盖、不丢）
+async function loadFromDataFile() {
+  const fileData = await readFileData();
+  if (!fileData) return;
+  // 设置：文件里有设置才回填；浏览器设置比文件新（多半是上次写文件失败）则保留浏览器版本
+  const fileHasSettings = !!(fileData.options || fileData.prompts || typeof fileData.redactNames === 'string');
+  const fileSavedAt = Date.parse(fileData.savedAt || '') || 0;
+  const localSettingsAt = Number(localStorage.getItem(SETTINGS_TS_KEY) || 0);
+  if (fileHasSettings && localSettingsAt > fileSavedAt + 5000) {
+    showToast('浏览器里的设置（类型/提示词/名单）比数据文件新，已保留浏览器版本。到【管理】点一次保存即可写回文件。', 'error', 8000);
+  } else {
+    applySettingsFromFile(fileData);
+  }
+  // 记录：文件与浏览器取并集（去重），这样两边来回切都不丢
+  const fileRecords = fileData.records || [];
+  const localRecords = readLocalRecords();
+  if (fileRecords.length) {
+    records = mergeRecordLists(localRecords, fileRecords);
+    try { localStorage.setItem(RECORDS_KEY, JSON.stringify(records)); } catch (e) {}
+  }
+}
+
 async function initDataFile() {
   try {
     const db = await openDB();
@@ -227,31 +273,34 @@ async function initDataFile() {
       const permission = await savedHandle.queryPermission({ mode: 'readwrite' });
       if (permission === 'granted') {
         fileHandle = savedHandle;
-        const fileData = await readFileData();
-        const localRecords = readLocalRecords();
-        if (fileData) {
-          // 设置回填：文件里有设置时才回填；若浏览器里的设置比文件新（多半是上次写文件失败），保留浏览器版本
-          const fileHasSettings = !!(fileData.options || fileData.prompts || typeof fileData.redactNames === 'string');
-          const fileSavedAt = Date.parse(fileData.savedAt || '') || 0;
-          const localSettingsAt = Number(localStorage.getItem(SETTINGS_TS_KEY) || 0);
-          if (fileHasSettings && localSettingsAt > fileSavedAt + 5000) {
-            showToast('浏览器里的设置（类型/提示词/名单）比数据文件新，已保留浏览器版本。到【管理】点一次保存即可写回文件。', 'error', 8000);
-          } else {
-            applySettingsFromFile(fileData);
-          }
-          const fileRecords = fileData.records || [];
-          // 文件比缓存旧时保留缓存，避免旧文件覆盖较新的编辑
-          if (fileRecords.length && newestTs(localRecords) > newestTs(fileRecords)) {
-            records = localRecords;
-            showToast('浏览器缓存比数据文件更新，已保留缓存。建议用【数据与备份 → 绑定自动保存】写回文件。', 'error', 8000);
-          } else if (fileRecords.length) {
-            records = fileRecords;
-          }
-        }
+        await loadFromDataFile();
+      } else {
+        // 浏览器重启后权限会退回，需要用户点一下「恢复数据文件连接」重新授权
+        pendingDataHandle = savedHandle;
       }
     }
   } catch (e) { console.log('恢复数据文件失败', e); }
   if (!records.length) records = readLocalRecords();
+  updateDataFileUI();
+}
+
+function updateDataFileUI() {
+  const label = document.getElementById('dataFileLabel');
+  const reBtn = document.getElementById('btnReconnectData');
+  const unBtn = document.getElementById('btnUnbindData');
+  if (fileHandle) {
+    if (label) label.textContent = `数据文件：${fileHandle.name}（每次保存自动写回）`;
+    if (reBtn) reBtn.style.display = 'none';
+    if (unBtn) unBtn.style.display = '';
+  } else if (pendingDataHandle) {
+    if (label) label.textContent = `数据文件：${pendingDataHandle.name}（浏览器重启后需重新授权）`;
+    if (reBtn) reBtn.style.display = '';
+    if (unBtn) unBtn.style.display = '';
+  } else {
+    if (label) label.textContent = '数据文件：未绑定（点「绑定自动保存」选一个 .json）';
+    if (reBtn) reBtn.style.display = 'none';
+    if (unBtn) unBtn.style.display = 'none';
+  }
 }
 
 function saveData() {
@@ -1024,9 +1073,11 @@ function renderAiSubtaskDrafts(list) {
   const box = document.getElementById('aiSubtaskList');
   const area = document.getElementById('aiSubtaskArea');
   box.innerHTML = '';
-  (list || []).forEach(text => {
+  (list || []).forEach((text, i) => {
     const row = document.createElement('div');
     row.style.cssText = 'display:flex; gap:6px; align-items:center; margin-bottom:6px;';
+    const no = document.createElement('span');
+    no.className = 'st-no'; no.textContent = (i + 1) + '.';
     const input = document.createElement('input');
     input.type = 'text'; input.value = text; input.className = 'inline-input';
     input.style.cssText = 'flex:1; padding:5px 8px; font-size:13px;';
@@ -1034,7 +1085,7 @@ function renderAiSubtaskDrafts(list) {
     del.type = 'button'; del.textContent = '×'; del.className = 'btn danger';
     del.style.cssText = 'border:none; padding:2px 8px;';
     del.onclick = () => { row.remove(); if (!box.children.length) area.style.display = 'none'; scheduleDraftSave(); };
-    row.appendChild(input); row.appendChild(del);
+    row.appendChild(no); row.appendChild(input); row.appendChild(del);
     box.appendChild(row);
   });
   area.style.display = box.children.length ? 'block' : 'none';
@@ -1336,11 +1387,11 @@ function renderSubtasksView(r) {
   const st = r.subtasks || []; if (!st.length) return '';
   const done = st.filter(s => s.done).length;
   const id = 'st_' + r.id;
-  return `<div class="subtask-box"><span class="subtask-toggle" data-toggle="${id}">子任务 ${done}/${st.length} ▾</span><div class="subtask-list" id="${id}">${st.map(s => `<div class="subtask-item ${s.done ? 'done' : ''}"><input type="checkbox" data-stid="${s.id}" data-rid="${r.id}" ${s.done ? 'checked' : ''} /><span>${escapeHtml(s.text)}</span></div>`).join('')}</div></div>`;
+  return `<div class="subtask-box"><span class="subtask-toggle" data-toggle="${id}">子任务 ${done}/${st.length} ▾</span><div class="subtask-list" id="${id}">${st.map((s, i) => `<div class="subtask-item ${s.done ? 'done' : ''}"><input type="checkbox" data-stid="${s.id}" data-rid="${r.id}" ${s.done ? 'checked' : ''} /><span class="st-no">${i + 1}.</span><span>${escapeHtml(s.text)}</span></div>`).join('')}</div></div>`;
 }
 function renderSubtasksEdit(r) {
   const st = r.subtasks || [];
-  const rows = st.map(s => `<div class="subtask-item" data-strow="${s.id}"><input type="checkbox" class="st-done" ${s.done ? 'checked' : ''} /><input class="inline-input st-text" value="${escapeHtml(s.text)}" /><button class="btn danger" data-stdel="${s.id}" style="border:none;padding:2px 6px;">×</button></div>`).join('');
+  const rows = st.map((s, i) => `<div class="subtask-item" data-strow="${s.id}"><input type="checkbox" class="st-done" ${s.done ? 'checked' : ''} /><span class="st-no">${i + 1}.</span><input class="inline-input st-text" value="${escapeHtml(s.text)}" /><button class="btn danger" data-stdel="${s.id}" style="border:none;padding:2px 6px;">×</button></div>`).join('');
   return `<div class="subtask-box"><div class="subtask-list open" id="edit_st_${r.id}">${rows}</div><button class="btn" data-stadd="${r.id}" style="margin-top:6px;padding:3px 10px;font-size:12px;">+ 添加子任务</button></div>`;
 }
 function renderAttachmentsView(r) {
@@ -1865,11 +1916,37 @@ document.getElementById('btnExportJson').onclick = async () => {
     }
 
     fileHandle = handle;
+    pendingDataHandle = null;
     const db = await openDB();
     await setHandle(db, FILE_HANDLE_KEY, handle);
     const saved = await saveToFile();
+    updateDataFileUI();
     showToast(saved ? '数据绑定成功，之后修改会自动保存。' : '已绑定，但写入失败，请重试。', saved ? 'info' : 'error', 4000);
   } catch (err) { console.log(err); }
+};
+
+// 浏览器重启后权限退回：点一下重新授权并把文件读回来（合并，不覆盖）
+document.getElementById('btnReconnectData').onclick = async () => {
+  if (!pendingDataHandle) return;
+  try {
+    const p = await pendingDataHandle.requestPermission({ mode: 'readwrite' });
+    if (p !== 'granted') { showToast('没有授权，数据文件仍未连接。', 'error', 4000); return; }
+    fileHandle = pendingDataHandle; pendingDataHandle = null;
+    await loadFromDataFile();
+    saveData();
+    refreshOptionSelects(); renderCalendar(); render();
+    updateDataFileUI();
+    showToast('已连接数据文件，并把它与当前记录合并了。', 'info', 4000);
+  } catch (e) { showToast('重新授权失败：' + (e.message || e), 'error', 5000); }
+};
+
+// 断开绑定：本页面不再读写那个数据文件（文件本身不动）
+document.getElementById('btnUnbindData').onclick = async () => {
+  if (!confirm('断开后本页面不再读写这个数据文件（文件里的数据不受影响）。确定断开？')) return;
+  fileHandle = null; pendingDataHandle = null;
+  try { const db = await openDB(); await delHandle(db, FILE_HANDLE_KEY); } catch (e) { console.log(e); }
+  updateDataFileUI();
+  showToast('已断开数据文件绑定。', 'info', 3000);
 };
 
 document.getElementById('btnImportJson').onclick = () => document.getElementById('importFile').click();
