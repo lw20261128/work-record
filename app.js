@@ -322,18 +322,440 @@ function saveData() {
     showToast('浏览器缓存已满，本地副本未保存。请立即用【导出 Excel】或【绑定自动保存】做备份。', 'error', 10000);
   }
   saveToFile();
+  scheduleCloudPush();
+}
+
+/* ================= 云端同步（Gitee 私有仓库，上传前加密） ================= */
+const GITEE_TOKEN_KEY = 'work_gitee_token';
+const GITEE_REPO_KEY = 'work_gitee_repo';
+const GITEE_LAST_SYNC_KEY = 'work_gitee_last_sync';
+const GITEE_LOCAL_BAK_KEY = 'work_records_backup_before_sync_local';
+const GITEE_CLOUD_BAK_KEY = 'work_records_backup_before_sync_cloud';
+const GITEE_API_BASE = 'https://gitee.com/api/v5';
+const GITEE_FILE_PATH = 'todos.json';
+const GITEE_SCHEMA_VERSION = 1;
+const GITEE_PBKDF2_ITER = 150000;
+const GITEE_PASS_SKEY = 'work_gitee_pass_session';
+
+// 主密码不进 localStorage，只记在本次浏览器会话（sessionStorage）：刷新不用再输，关掉浏览器/标签页即清空
+let giteePassword = '';
+let giteePushTimer = null;
+let giteePushing = false;
+let giteeState = 'idle';       // idle | ok | busy | error
+let giteeStateMsg = '';
+let pendingCloudPull = false;
+
+function giteeToken() { return localStorage.getItem(GITEE_TOKEN_KEY) || ''; }
+function giteeRepo() { return localStorage.getItem(GITEE_REPO_KEY) || ''; }
+function giteeConnected() { return !!(giteeToken() && giteeRepo()); }
+
+function rememberSessionPassword(pass) {
+  giteePassword = pass || '';
+  try {
+    if (giteePassword) sessionStorage.setItem(GITEE_PASS_SKEY, giteePassword);
+    else sessionStorage.removeItem(GITEE_PASS_SKEY);
+  } catch (e) {}
+}
+function loadSessionPassword() {
+  try { giteePassword = sessionStorage.getItem(GITEE_PASS_SKEY) || ''; } catch (e) { giteePassword = ''; }
+}
+
+function utf8ToBase64(str) { return btoa(unescape(encodeURIComponent(str))); }
+function base64ToUtf8(b64) { return decodeURIComponent(escape(atob(String(b64 || '').replace(/\s/g, '')))); }
+function bytesToBase64(bytes) { const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes); let s = ''; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s); }
+function base64ToBytes(b64) { const s = atob(String(b64 || '').replace(/\s/g, '')); const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; }
+
+async function giteeDeriveKey(password, salt, iterations) {
+  if (typeof crypto === 'undefined' || !crypto.subtle) throw new Error('当前页面环境不支持加密接口（需要 https 页面或本地 file 页面）');
+  const baseKey = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+    baseKey, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']
+  );
+}
+
+// 每次加密都用新的随机 salt/iv；仓库里只留密文 + 解密所需的参数
+async function encryptCloudPayload(payload, password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await giteeDeriveKey(password, salt, GITEE_PBKDF2_ITER);
+  const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(payload)));
+  return {
+    app: '工作记录表-云端',
+    schemaVersion: GITEE_SCHEMA_VERSION,
+    enc: 'AES-256-GCM', kdf: 'PBKDF2-SHA256', iter: GITEE_PBKDF2_ITER,
+    salt: bytesToBase64(salt), iv: bytesToBase64(iv), cipher: bytesToBase64(cipherBuf),
+    savedAt: new Date().toISOString()
+  };
+}
+
+async function decryptCloudEnvelope(env, password) {
+  if (!env || typeof env !== 'object' || !env.cipher || !env.salt || !env.iv) throw new Error('云端文件不是本工具的加密格式');
+  const key = await giteeDeriveKey(password, base64ToBytes(env.salt), Number(env.iter) || GITEE_PBKDF2_ITER);
+  let plainBuf;
+  try {
+    plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: base64ToBytes(env.iv) }, key, base64ToBytes(env.cipher));
+  } catch (e) { throw new Error('主密码不对，解不开云端数据（没有改动任何东西）'); }
+  return JSON.parse(new TextDecoder().decode(plainBuf));
+}
+
+// 云端只存：待办记录 + 三个选项列表；脱敏名单、提示词、API Key 都不上云
+function buildCloudPayload() {
+  return { schemaVersion: GITEE_SCHEMA_VERSION, savedAt: new Date().toISOString(), options: options, records: records };
+}
+
+function mergeCloudOptions(cloudOpts) {
+  let changed = false;
+  ['category', 'priority', 'progress'].forEach(k => {
+    const add = Array.isArray(cloudOpts && cloudOpts[k]) ? cloudOpts[k].map(String).filter(Boolean) : [];
+    add.forEach(v => { if (!options[k].includes(v)) { options[k].push(v); changed = true; } });
+  });
+  if (changed) saveOptions(options);
+  return changed;
+}
+
+// 同一事项两边内容不一样（不算 timestamp 本身）的条数 —— 用于合并后的「有冲突」提醒
+// 只认同一个 id 被两边改出了不同内容；仅靠「创建日+标题」兜底对上的（多半是同一件事的旧副本）不算冲突
+function countCloudConflicts(localList, cloudList) {
+  const sig = r => { const c = Object.assign({}, r); delete c.timestamp; return JSON.stringify(c); };
+  const byId = new Map((localList || []).map(r => [r.id, r]));
+  let n = 0;
+  (cloudList || []).forEach(r => {
+    const hit = byId.get(r.id);
+    if (hit && sig(hit) !== sig(r)) n++;
+  });
+  return n;
+}
+
+function saveSyncSnapshots(localList, cloudList) {
+  try {
+    const at = new Date().toISOString();
+    localStorage.setItem(GITEE_LOCAL_BAK_KEY, JSON.stringify({ savedAt: at, records: localList }));
+    localStorage.setItem(GITEE_CLOUD_BAK_KEY, JSON.stringify({ savedAt: at, records: cloudList }));
+  } catch (e) { console.log('保存合并前备份失败', e); }
+}
+
+// 把云端内容并进本地：和「导入数据」同一套去重（先 id，后 创建日+标题 兜底），同一条取较新
+// 合并前先把两边的数据各存一份到本地备份，冲突条数一并返回给调用方提示
+function applyCloudPayload(payload) {
+  const p = payload || {};
+  const list = Array.isArray(p) ? p : (Array.isArray(p.records) ? p.records : []);
+  const cloudRecords = normalizeRecords(list);
+  const localBefore = records.slice();
+  const conflicts = countCloudConflicts(localBefore, cloudRecords);
+  if (cloudRecords.length) saveSyncSnapshots(localBefore, cloudRecords);
+  records = mergeRecordLists(localBefore, cloudRecords);
+  let optionsChanged = false;
+  if (p.options && typeof p.options === 'object') optionsChanged = mergeCloudOptions(p.options);
+  return { added: records.length - localBefore.length, conflicts, optionsChanged, cloudCount: cloudRecords.length };
+}
+
+function persistRecordsLocalOnly() {
+  try { localStorage.setItem(RECORDS_KEY, JSON.stringify(records)); } catch (e) { console.error(e); }
+}
+
+async function giteeGetRepoInfo(fullName, token) {
+  const tk = token || giteeToken();
+  let res;
+  try { res = await fetch(`${GITEE_API_BASE}/repos/${fullName}?access_token=${encodeURIComponent(tk)}`); }
+  catch (e) { throw new Error('网络不通，连不上 gitee.com'); }
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error('检查 Gitee 仓库失败（HTTP ' + res.status + '）——请确认令牌只勾了 projects 权限、仓库名写对了');
+  return res.json();
+}
+
+async function giteeGetCloudFile(fullName, token) {
+  const tk = token || giteeToken();
+  let res;
+  try { res = await fetch(`${GITEE_API_BASE}/repos/${fullName}/contents/${GITEE_FILE_PATH}?access_token=${encodeURIComponent(tk)}`); }
+  catch (e) { throw new Error('网络不通，连不上 gitee.com'); }
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error('读取云端失败（HTTP ' + res.status + '）');
+  const data = await res.json();
+  return { sha: data.sha || '', text: base64ToUtf8(data.content || '') };
+}
+
+async function giteePutCloudFile(fullName, text, sha, token) {
+  const tk = token || giteeToken();
+  const body = { access_token: tk, content: utf8ToBase64(text), message: 'sync ' + new Date().toISOString() };
+  if (sha) body.sha = sha;
+  let res;
+  try {
+    res = await fetch(`${GITEE_API_BASE}/repos/${fullName}/contents/${GITEE_FILE_PATH}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json;charset=UTF-8' }, body: JSON.stringify(body)
+    });
+  } catch (e) { throw new Error('网络不通，连不上 gitee.com'); }
+  if (res.ok) { const out = await res.json().catch(() => ({})); return out && out.content ? (out.content.sha || '') : ''; }
+  if (res.status === 401 || res.status === 403) throw new Error('令牌无效或没有权限（HTTP ' + res.status + '）');
+  const detail = await res.text().catch(() => '');
+  const err = new Error('写入云端失败（HTTP ' + res.status + '）' + (detail ? '：' + detail.slice(0, 120) : ''));
+  err.conflict = res.status === 409 || res.status === 422 || /sha|冲突|conflict|already|does not match/i.test(detail);
+  throw err;
+}
+
+function setGiteeState(state, msg) { giteeState = state; giteeStateMsg = msg || ''; updateGiteeUI(); }
+
+function updateGiteeUI() {
+  const label = document.getElementById('giteeLabel');
+  const syncBtn = document.getElementById('btnGiteeSyncNow');
+  const disBtn = document.getElementById('btnGiteeDisconnect');
+  const bakBtn = document.getElementById('btnSyncBackup');
+  const conn = giteeConnected();
+  if (syncBtn) syncBtn.style.display = conn ? '' : 'none';
+  if (disBtn) disBtn.style.display = conn ? '' : 'none';
+  if (bakBtn) bakBtn.style.display = localStorage.getItem(GITEE_LOCAL_BAK_KEY) ? '' : 'none';
+  if (!label) return;
+  if (!conn) { label.textContent = '云端同步：未连接' + (giteeStateMsg ? '（' + giteeStateMsg + '）' : ''); return; }
+  const last = Number(localStorage.getItem(GITEE_LAST_SYNC_KEY) || 0);
+  const st = giteeState === 'ok' ? '已同步' : giteeState === 'busy' ? '同步中…' : giteeState === 'error' ? '同步失败' : '已连接';
+  const pwd = giteePassword ? '' : '；未输入主密码（输入后点「🔄 立即同步」，关浏览器前不用再输）';
+  label.textContent = `云端同步：${giteeRepo()}（加密上传）· ${st}${giteeStateMsg ? '：' + giteeStateMsg : ''} · 上次成功 ${last ? new Date(last).toLocaleString() : '还没同步过'}${pwd}`;
+}
+
+function flushPendingCloudPull() {
+  if (!pendingCloudPull) return;
+  pendingCloudPull = false;
+  giteePull({ silent: true });
+}
+
+// 拉取云端 → 解密 → 与本地合并。正在行内编辑（editingId 非空）时先记下，等保存/取消后再拉
+async function giteePull(opts) {
+  opts = opts || {};
+  if (!giteeConnected()) return false;
+  if (editingId) { pendingCloudPull = true; setGiteeState('idle', '正在编辑，保存或取消后再拉取'); return false; }
+  if (!giteePassword) { setGiteeState('idle', '未输入主密码'); return false; }
+  setGiteeState('busy', '正在拉取…');
+  try {
+    const file = await giteeGetCloudFile(giteeRepo());
+    if (!file || !file.text.trim()) { setGiteeState('ok', '云端还没有数据'); return true; }
+    let env;
+    try { env = JSON.parse(file.text); } catch (e) { throw new Error('云端文件不是合法 JSON'); }
+    const payload = await decryptCloudEnvelope(env, giteePassword);
+    const r = applyCloudPayload(payload);
+    persistRecordsLocalOnly();
+    saveToFile();
+    refreshOptionSelects(); renderCalendar(); render();
+    localStorage.setItem(GITEE_LAST_SYNC_KEY, String(Date.now()));
+    setGiteeState('ok');
+    if (r.conflicts > 0) showToast(`合并：${r.conflicts} 条两边内容不一样，已按「取较新」保留；合并前两份数据已存本地备份（点「⬇️ 下载合并前备份」可导出）。`, 'error', 8000);
+    else if (!opts.silent) showToast(`已从云端拉取：新增 ${r.added} 条。`, 'info', 3500);
+    return true;
+  } catch (e) {
+    setGiteeState('error', e.message || String(e));
+    if (!opts.silent) showToast('拉取云端失败：' + (e.message || e), 'error', 6000);
+    return false;
+  }
+}
+
+// 推送：先拉一次合并（避免把另一台刚写的盖掉）→ 加密 → PUT（带 sha）；云端刚被改过就重拉合并、静默重试一次
+async function giteePushOnce(attempt) {
+  attempt = attempt || 0;
+  const fullName = giteeRepo();
+  const file = await giteeGetCloudFile(fullName);
+  let sha = '';
+  if (file && file.text.trim()) {
+    sha = file.sha || '';
+    let env = null;
+    try { env = JSON.parse(file.text); } catch (e) { env = null; }
+    if (!env || !env.cipher) throw new Error('云端已有内容但不是本工具写入的加密格式，为了不覆盖它，本次没有上传');
+    const payload = await decryptCloudEnvelope(env, giteePassword);
+    const r = applyCloudPayload(payload);
+    if (r.added || r.optionsChanged) {
+      persistRecordsLocalOnly();
+      saveToFile();
+      refreshOptionSelects(); renderCalendar(); render();
+    }
+  }
+  const envelope = await encryptCloudPayload(buildCloudPayload(), giteePassword);
+  try {
+    await giteePutCloudFile(fullName, JSON.stringify(envelope, null, 2), sha);
+  } catch (e) {
+    if (e && e.conflict && attempt < 1) return giteePushOnce(attempt + 1);
+    throw e;
+  }
+  localStorage.setItem(GITEE_LAST_SYNC_KEY, String(Date.now()));
+}
+
+// 本地保存永远优先：云端只是尽力而为，失败不影响本地数据
+async function giteePush(opts) {
+  opts = opts || {};
+  if (!giteeConnected()) return false;
+  if (!giteePassword) { setGiteeState('idle', '未输入主密码，本次只存本地'); return false; }
+  if (giteePushing) { scheduleCloudPush(); return false; }
+  giteePushing = true;
+  setGiteeState('busy', '正在上传…');
+  try {
+    await giteePushOnce(0);
+    setGiteeState('ok');
+    if (opts.loud) showToast('已同步到云端。', 'info', 3000);
+    return true;
+  } catch (e1) {
+    await new Promise(r => setTimeout(r, 2000));   // 网络抖动/限流：静默重试一次
+    try {
+      await giteePushOnce(0);
+      setGiteeState('ok');
+      return true;
+    } catch (e2) {
+      setGiteeState('error', (e2 && e2.message) || String(e2));
+      return false;
+    }
+  } finally {
+    giteePushing = false;
+  }
+}
+
+function scheduleCloudPush() {
+  if (!giteeConnected()) return;
+  if (!giteePassword) { updateGiteeUI(); return; }
+  clearTimeout(giteePushTimer);
+  giteePushTimer = setTimeout(() => { giteePush({ silent: true }); }, 3000);   // 3 秒防抖
+}
+
+function parseRepoFullName(raw) {
+  return String(raw || '').trim()
+    .replace(/^https?:\/\/gitee\.com\//i, '')
+    .replace(/\.git$/i, '')
+    .replace(/^\/+|\/+$/g, '');
+}
+
+document.getElementById('btnExportJsonFile').onclick = () => {
+  const blob = new Blob([JSON.stringify(buildFilePayload(), null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `工作记录表_${todayStr()}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  showToast('已导出 JSON 文件（在「下载」里）。手机上也能用这个文件。', 'info', 4500);
+};
+
+document.getElementById('btnGiteeConnect').onclick = async () => {
+  const tokenEl = document.getElementById('giteeTokenInput');
+  const repoEl = document.getElementById('giteeRepoInput');
+  const passEl = document.getElementById('giteePassInput');
+  const token = ((tokenEl && tokenEl.value) || '').trim();
+  const repoFull = parseRepoFullName(repoEl && repoEl.value);
+  const pass = (passEl && passEl.value) || '';
+  if (!token) { showToast('请先在「Gitee 私人令牌」框里粘贴令牌（只勾 projects 权限）。', 'error', 5000); return; }
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repoFull)) { showToast('仓库要写成「你的Gitee用户名/仓库名」，例如 liuwei/work-record-data。', 'error', 5000); return; }
+  if (pass.length < 8) { showToast('主密码至少 8 位——它用来加密云端数据，忘了就打不开云端了。', 'error', 5000); return; }
+
+  setGiteeState('busy', '正在连接 Gitee…');
+  try {
+    let repoFullName = repoFull;
+    let info = await giteeGetRepoInfo(repoFullName, token);
+    if (!info) {
+      const repoName = repoFull.split('/')[1];
+      const res = await fetch(`${GITEE_API_BASE}/user/repos`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json;charset=UTF-8' },
+        body: JSON.stringify({ access_token: token, name: repoName, private: true, auto_init: true, description: '工作记录表 云端待办（加密保存）' })
+      });
+      if (!res.ok) {
+        const t = await res.text().catch(() => '');
+        throw new Error('没找到仓库 ' + repoFull + '，自动新建也没成功（HTTP ' + res.status + '）。请到 gitee.com 手动新建同名私有仓库（勾「使用 Readme 初始化」）再回来点连接。' + (t ? ' ' + t.slice(0, 100) : ''));
+      }
+      const created = await res.json().catch(() => null);
+      const createdFull = created && (created.full_name || (created.owner && created.owner.login ? `${created.owner.login}/${created.name}` : ''));
+      if (createdFull) repoFullName = createdFull;      // 用户名写错时以 Gitee 实际建在哪为准
+      if (repoEl && createdFull) repoEl.value = createdFull;
+      info = await giteeGetRepoInfo(repoFullName, token);
+    }
+    if (!info) throw new Error('找不到仓库 ' + repoFullName + '：请确认「用户名」是你自己的 Gitee 用户名（不是邮箱/手机号）');
+    if (info.private !== true) throw new Error('这个仓库是公开的（或拿不到私有标记 private=' + JSON.stringify(info.private) + '）：云端只能存进私有仓库，已停止，没有写入任何数据。请把它改成私有或换一个私有仓库再试。');
+
+    const file = await giteeGetCloudFile(repoFullName, token);
+    let merged = null;
+    if (file && file.text.trim()) {
+      let env = null;
+      try { env = JSON.parse(file.text); } catch (e) { env = null; }
+      if (!env || !env.cipher) throw new Error('云端 todos.json 已有内容，但不是本工具的加密格式。为安全起见没有覆盖它。');
+      const payload = await decryptCloudEnvelope(env, pass);
+      localStorage.setItem(GITEE_TOKEN_KEY, token);
+      localStorage.setItem(GITEE_REPO_KEY, repoFullName);
+      rememberSessionPassword(pass);
+      merged = applyCloudPayload(payload);
+      persistRecordsLocalOnly();
+      saveToFile();
+      refreshOptionSelects(); renderCalendar(); render();
+    } else {
+      localStorage.setItem(GITEE_TOKEN_KEY, token);
+      localStorage.setItem(GITEE_REPO_KEY, repoFullName);
+      rememberSessionPassword(pass);
+    }
+    if (passEl) passEl.value = '';
+    const pushed = await giteePush({ silent: true });
+    if (!pushed) scheduleCloudPush();
+    setGiteeState(pushed ? 'ok' : 'error', pushed ? '' : '连接成功，但第一次上传没成功（稍后会自动再试）');
+    if (merged && merged.conflicts > 0) showToast(`连接成功；合并时发现 ${merged.conflicts} 条两边内容不一样（已按取较新保留，并先存了两份备份）。`, 'error', 8000);
+    else showToast('云端同步已开启：' + repoFullName + '。以后每次保存会自动加密上传。', 'info', 5000);
+  } catch (e) {
+    setGiteeState('error', e.message || String(e));
+    showToast('连接失败：' + (e.message || e), 'error', 9000);
+  }
+};
+
+document.getElementById('btnGiteeSyncNow').onclick = async () => {
+  const passEl = document.getElementById('giteePassInput');
+  if (passEl && passEl.value) rememberSessionPassword(passEl.value);
+  if (!giteeConnected()) { showToast('还没连接云端同步：先填主密码、令牌、仓库，再点「连接并开启同步」。', 'error', 5000); return; }
+  if (!giteePassword) { showToast('请先在「主密码」框里输入主密码，再点「🔄 立即同步」。', 'error', 5000); return; }
+  const pulled = await giteePull({ silent: false });
+  if (!pulled) return;      // 拉取没成功（主密码不对 / 网络）就不推送，免得盖掉云端
+  await giteePush({ loud: true });
+};
+
+document.getElementById('btnGiteeDisconnect').onclick = () => {
+  if (!confirm('断开后：本机不再和云端同步，云端仓库里的文件不动，本机待办一条都不会删。确定断开？')) return;
+  clearTimeout(giteePushTimer);
+  pendingCloudPull = false;
+  rememberSessionPassword('');
+  localStorage.removeItem(GITEE_TOKEN_KEY);
+  localStorage.removeItem(GITEE_REPO_KEY);
+  localStorage.removeItem(GITEE_LAST_SYNC_KEY);
+  ['giteeTokenInput', 'giteePassInput'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+  giteeState = 'idle'; giteeStateMsg = '';
+  updateGiteeUI();
+  showToast('已断开云端同步，本地待办保留不动。', 'info', 4000);
+};
+
+document.getElementById('btnSyncBackup').onclick = () => {
+  const local = localStorage.getItem(GITEE_LOCAL_BAK_KEY);
+  const cloud = localStorage.getItem(GITEE_CLOUD_BAK_KEY);
+  if (!local && !cloud) { showToast('还没有合并前备份（同步合并时才会生成）。', 'info', 3500); return; }
+  let data = {};
+  try { data = { local: JSON.parse(local || 'null'), cloud: JSON.parse(cloud || 'null') }; } catch (e) {}
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `合并前备份_${todayStr()}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  showToast('已下载合并前备份。', 'info', 3000);
+};
+
+function initGiteeUI() {
+  const repoEl = document.getElementById('giteeRepoInput');
+  if (repoEl && giteeRepo()) repoEl.value = giteeRepo();
+  loadSessionPassword();
+  updateGiteeUI();
+  // 主密码记在本次浏览器会话里：刷新后自动取回并拉取；关浏览器后要重输一次
+  if (giteeConnected() && giteePassword) giteePull({ silent: true });
 }
 
 /* ================= 附件 ================= */
+// 顶部「打开附件文件夹」只有在本地 file:// 且已绑定附件库时才有实际作用：
+// 它打开的是浏览器自带的附件库索引列表；在线版（https）列不出本地文件夹，索性不显示这个按钮。
+function updateAttachFolderBtn() {
+  const btn = document.getElementById('btnOpenAttachFolder');
+  if (!btn) return;
+  btn.style.display = (location.protocol === 'file:' && attachDirHandle) ? 'inline-block' : 'none';
+}
 async function initAttachDir() {
   try {
     const db = await openDB();
     const savedHandle = await getHandle(db, ATTACH_DIR_KEY);
-    if (savedHandle) {
-      attachDirHandle = savedHandle;
-      document.getElementById('btnOpenAttachFolder').style.display = 'inline-block';
-    }
+    if (savedHandle) attachDirHandle = savedHandle;
   } catch (e) { console.log(e); }
+  updateAttachFolderBtn();
 }
 document.getElementById('btnOpenAttachFolder').addEventListener('click', async () => {
   if (!window.showDirectoryPicker) { alert('当前浏览器不支持目录访问，请使用 Edge 或 Chrome。'); return; }
@@ -342,7 +764,7 @@ document.getElementById('btnOpenAttachFolder').addEventListener('click', async (
       attachDirHandle = await window.showDirectoryPicker();
       const db = await openDB();
       await setHandle(db, ATTACH_DIR_KEY, attachDirHandle);
-      document.getElementById('btnOpenAttachFolder').style.display = 'inline-block';
+      updateAttachFolderBtn();
       showToast('附件库已设置好，再点一次这个按钮就能看到库里的文件。', 'info', 4000);
       return;
     }
@@ -362,8 +784,10 @@ document.getElementById('btnBindAttachDir').addEventListener('click', async () =
     attachDirHandle = dirHandle;
     const db = await openDB();
     await setHandle(db, ATTACH_DIR_KEY, dirHandle);
-    document.getElementById('btnOpenAttachFolder').style.display = 'inline-block';
-    showToast('附件库文件夹设置成功，以后点击右上角按钮即可打开。', 'info', 4000);
+    updateAttachFolderBtn();
+    showToast(location.protocol === 'file:'
+      ? '附件库文件夹设置成功，以后点击右上角按钮即可打开。'
+      : '附件库文件夹设置成功。在线版不显示顶部那个按钮，但附件仍会正常复制进这个库里。', 'info', 5000);
   } catch (e) { console.log('用户取消', e); }
 });
 
@@ -953,7 +1377,9 @@ async function openAttachment(fileName, stored, isImage, recId) {
           return;
         }
         if (openAttachFolderList(fileName)) return;
-        showToast('这个类型浏览器无法直接预览。请点右上角【📁 打开附件文件夹】定位到附件库后打开。', 'error', 7000);
+        showToast(location.protocol === 'file:'
+          ? '这个类型浏览器无法直接预览。请点右上角【📁 打开附件文件夹】，在列表里点它打开。'
+          : '这个类型浏览器无法直接预览。请在电脑上用资源管理器打开附件库文件夹，双击这个文件查看。', 'error', 7000);
         return;
       } catch (e) { console.log('从附件库取文件失败', e); }
     }
@@ -971,9 +1397,12 @@ async function openAttachment(fileName, stored, isImage, recId) {
 
 async function openLocalAttachment(fileName) {
   if (!fileName) return;
+  const canList = location.protocol === 'file:' && !!attachDirHandle;
   try {
     await navigator.clipboard.writeText(fileName);
-    alert(`文件名已复制：\n${fileName}\n\n请点击网页右上角的【📁 打开附件文件夹】按钮，在搜索框粘贴（Ctrl+V）即可快速找到文件。`);
+    alert(canList
+      ? `文件名已复制：\n${fileName}\n\n请点击网页右上角的【📁 打开附件文件夹】按钮，在搜索框粘贴（Ctrl+V）即可快速找到文件。`
+      : `文件名已复制：\n${fileName}\n\n请在电脑上用资源管理器打开附件库文件夹，粘贴（Ctrl+V）或按名称找到这个文件。`);
   } catch (err) { alert('复制文件名失败，请前往附件库手动寻找。'); }
 }
 
@@ -1506,6 +1935,8 @@ function render() {
     bar.innerHTML = `⚠️ 当前有 <b>${overdue}</b> 条已逾期，<b>${soon}</b> 条 24 小时内到期。点击此处快速筛选。`;
     bar.onclick = () => { summaryFilterActive = !summaryFilterActive; render(); };
   }
+  // 行内编辑结束后（editingId 已清空）把之前延后的云端拉取补上
+  if (pendingCloudPull && editingId === null) flushPendingCloudPull();
 }
 
 function clearSelection() {
@@ -2049,5 +2480,6 @@ manageModalMask.addEventListener('click', e => { if (e.target === manageModalMas
 Promise.all([initDataFile(), initAttachDir(), initReportDir(), initPerfHandles()]).then(() => {
   refreshOptionSelects();
   renderCalendar(); restoreFilters(); render();
+  initGiteeUI();
   checkDailyReminder();
 }).catch(e => console.error('启动失败', e));

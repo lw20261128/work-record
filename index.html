@@ -215,6 +215,19 @@
             <button id="btnImportJson" class="btn">导入数据（合并去重）</button>
             <input type="file" id="importFile" accept=".json" style="display: none;" />
             <button id="btnExportExcel" class="btn">导出 Excel 表格</button>
+            <button id="btnExportJsonFile" class="btn">⬇️ 导出数据（JSON 文件）</button>
+            <p style="font-size:11px; color:#666; margin:0; line-height:1.6;">手机上也能用这个：下载的 .json 可传到电脑，用上面「导入数据（合并去重）」合回去。</p>
+            <hr style="border:none; border-top:1px solid #eee; margin:4px 0;">
+            <p style="font-size:12px; font-weight:600; margin:0;">☁️ 云端同步（Gitee 私有仓库 · 加密上传）—— PC 和手机共用同一份待办</p>
+            <input id="giteePassInput" type="password" autocomplete="off" placeholder="主密码（加密用；本次标签页开着期间记着，刷新不用再输）" style="padding:8px; border:1px solid #ccc; border-radius:6px;" />
+            <input id="giteeTokenInput" type="password" autocomplete="off" placeholder="Gitee 私人令牌（只勾 projects 权限）" style="padding:8px; border:1px solid #ccc; border-radius:6px;" />
+            <input id="giteeRepoInput" type="text" autocomplete="off" placeholder="仓库：你的Gitee用户名/work-record-data（必须是私有仓库）" style="padding:8px; border:1px solid #ccc; border-radius:6px;" />
+            <button id="btnGiteeConnect" class="btn primary">连接并开启同步</button>
+            <p id="giteeLabel" style="font-size:11px; color:#666; margin:0; line-height:1.6;">云端同步：未连接</p>
+            <button id="btnGiteeSyncNow" class="btn" style="display:none;">🔄 立即同步</button>
+            <button id="btnGiteeDisconnect" class="btn" style="display:none;">断开云端同步</button>
+            <button id="btnSyncBackup" class="btn" style="display:none;">⬇️ 下载合并前备份</button>
+            <p style="font-size:11px; color:#666; margin:0; line-height:1.6;">说明：云端只存「待办记录 + 三个选项列表」，上传前用主密码加密（AES-256-GCM），Gitee 上只能看到密文；脱敏名单、提示词、API Key 都不上传。主密码不存进硬盘（不进 localStorage），只在本次标签页打开期间记着：按 F5 刷新不用再输；关掉浏览器、关掉标签页或新开标签页后要再输一次。</p>
             <hr style="border:none; border-top:1px solid #eee; margin:4px 0;">
             <button id="btnMonthlySummary" class="btn ai-btn" style="padding:10px;">📊 生成 AI 月度总结</button>
             <button id="btnBindReportDir" class="btn">🗂️ 设置月度总结保存目录</button>
