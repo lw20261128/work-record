@@ -477,20 +477,36 @@ async function giteeGetCloudFile(fullName, token) {
 
 async function giteePutCloudFile(fullName, text, sha, token) {
   const tk = token || giteeToken();
-  const body = { access_token: tk, content: utf8ToBase64(text), message: 'sync ' + new Date().toISOString() };
-  if (sha) body.sha = sha;
-  let res;
+  const url = `${GITEE_API_BASE}/repos/${fullName}/contents/${GITEE_FILE_PATH}`;
+  const message = 'sync ' + new Date().toISOString();
+  const content = utf8ToBase64(text);
+  // Gitee 的 contents 接口：新建文件必须用 POST；更新已有文件必须带 sha 用 PUT
+  // （早前统一用 PUT，遇到新仓库还没有 todos.json 时会被拒：「sha is missing」）
+  async function send(method, useSha) {
+    const body = { access_token: tk, content, message };
+    if (useSha) body.sha = useSha;
+    let res;
+    try {
+      res = await fetch(url, { method, headers: { 'Content-Type': 'application/json;charset=UTF-8' }, body: JSON.stringify(body) });
+    } catch (e) { throw new Error('网络不通，连不上 gitee.com'); }
+    if (res.ok) { const out = await res.json().catch(() => ({})); return out && out.content ? (out.content.sha || '') : ''; }
+    if (res.status === 401 || res.status === 403) throw new Error('令牌无效或没有权限（HTTP ' + res.status + '）');
+    const detail = await res.text().catch(() => '');
+    const err = new Error('写入云端失败（HTTP ' + res.status + '）' + (detail ? '：' + detail.slice(0, 120) : ''));
+    err.conflict = res.status === 409 || res.status === 422 || /sha|冲突|conflict|already|does not match|已存在/i.test(detail);
+    throw err;
+  }
+  if (sha) return send('PUT', sha);
   try {
-    res = await fetch(`${GITEE_API_BASE}/repos/${fullName}/contents/${GITEE_FILE_PATH}`, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json;charset=UTF-8' }, body: JSON.stringify(body)
-    });
-  } catch (e) { throw new Error('网络不通，连不上 gitee.com'); }
-  if (res.ok) { const out = await res.json().catch(() => ({})); return out && out.content ? (out.content.sha || '') : ''; }
-  if (res.status === 401 || res.status === 403) throw new Error('令牌无效或没有权限（HTTP ' + res.status + '）');
-  const detail = await res.text().catch(() => '');
-  const err = new Error('写入云端失败（HTTP ' + res.status + '）' + (detail ? '：' + detail.slice(0, 120) : ''));
-  err.conflict = res.status === 409 || res.status === 422 || /sha|冲突|conflict|already|does not match/i.test(detail);
-  throw err;
+    return await send('POST', '');
+  } catch (e) {
+    // 其实文件已经存在（只是我们这次没拿到 sha）→ 重新读一次 sha 再用 PUT 写入
+    if (e && e.conflict) {
+      const again = await giteeGetCloudFile(fullName, tk);
+      if (again && again.sha) return send('PUT', again.sha);
+    }
+    throw e;
+  }
 }
 
 function setGiteeState(state, msg) { giteeState = state; giteeStateMsg = msg || ''; updateGiteeUI(); }
