@@ -81,8 +81,8 @@
         <thead>
           <tr>
             <th style="width:36px;"><input type="checkbox" id="checkAll" /></th>
-            <th style="width:110px;">录入时间</th>
-            <th style="width:100px;">工作类型</th>
+            <th style="width:110px;">录入时间<span class="th-narrow-only">/类型</span></th>
+            <th class="th-category" style="width:100px;">工作类型</th>
             <th>工作内容</th>
             <th style="width:90px;">紧急程度</th>
             <th style="width:90px;">进度</th>
@@ -174,7 +174,7 @@
           <button class="mtab" data-tab="progress">进度</button>
           <button class="mtab" data-tab="data">数据与备份</button>
           <button class="mtab" data-tab="ai">AI 设置</button>
-          <button class="mtab" data-tab="prompt">提示词</button>
+          <button class="mtab" data-tab="aitools">AI 工具</button>
         </div>
         <div id="manageList" class="cat-list"></div>
         
@@ -189,9 +189,7 @@
           </label>
           <button id="btnSaveRedactNames" class="btn primary" style="width:100%; margin-top:8px;">保存名单</button>
           <p style="font-size:11px; color:#666; margin-top:10px; line-height:1.7;">发送给 DeepSeek 之前，本机会先把你写的工作内容、备注、子任务里的手机号、固定电话、身份证/卡号这类长数字，以及上面名单里的人名，换成 [[P1]]、[[N1]] 这样的代号；AI 回来的文字再在本机换回原文。手机号、证件号这类数字由程序自动识别，人名只能靠这份名单，所以常用的人名请写在这里。</p>
-        </div>
-
-        <div id="promptSettingsArea" style="display:none;">
+          <hr style="border:none; border-top:1px solid #eee; margin:14px 0;">
           <label style="display:block; font-size:13px; margin-bottom:10px;">文字改写风格（点「✨ AI 解析」时，按这里的风格改写工作内容）：
             <textarea id="promptPolish" rows="3" style="width:100%; margin-top:4px; padding:8px; border:1px solid #ccc; border-radius:6px;"></textarea>
           </label>
@@ -228,7 +226,11 @@
             <button id="btnGiteeDisconnect" class="btn" style="display:none;">断开云端同步</button>
             <button id="btnSyncBackup" class="btn" style="display:none;">⬇️ 下载合并前备份</button>
             <p style="font-size:11px; color:#666; margin:0; line-height:1.6;">说明：云端只存「待办记录 + 三个选项列表」，上传前用主密码加密（AES-256-GCM），Gitee 上只能看到密文；脱敏名单、提示词、API Key 都不上传。主密码不存进硬盘（不进 localStorage），只在本次标签页打开期间记着：按 F5 刷新不用再输；关掉浏览器、关掉标签页或新开标签页后要再输一次。</p>
-            <hr style="border:none; border-top:1px solid #eee; margin:4px 0;">
+          </div>
+        </div>
+
+        <div id="aiToolsArea" style="display:none;">
+          <div style="display:flex; flex-direction:column; gap:10px;">
             <button id="btnMonthlySummary" class="btn ai-btn" style="padding:10px;">📊 生成 AI 月度总结</button>
             <button id="btnBindReportDir" class="btn">🗂️ 设置月度总结保存目录</button>
             <p style="font-size:11px; color:#666; margin:0; line-height:1.6;">设置后，月度总结会以「月度总结_2026-12.txt」写进该文件夹（同名自动改名，不覆盖）。不设置也能生成，只是要手动复制。</p>
@@ -238,6 +240,7 @@
             <p id="perfTemplateLabel" style="font-size:11px; color:#666; margin:0; line-height:1.6;">模板：未选择（点上面的按钮选一次，以后不用再选）</p>
             <button id="btnBindPerfDir" class="btn">🎯 设置绩效考核保存目录（未设置）</button>
             <p style="font-size:11px; color:#666; margin:0; line-height:1.6;">生成的是新表、只含当月一块：版式（合并单元格、列宽、行高）照模板最后一个月的块复制，内容按你工作记录里该月「已完成」的事项生成，写入上面这个目录（同名自动改名）。原模板文件不会被改动。</p>
+            <p style="font-size:11px; color:#666; margin:0; line-height:1.6;">这两个功能发给 AI 的内容都会先按「AI 设置」页里的名单脱敏。</p>
           </div>
         </div>
 
@@ -305,6 +308,19 @@
         <div id="dailyReminderList" style="max-height: 400px; overflow-y:auto;"></div>
         <div class="modal-actions" style="margin-top:15px;">
           <button id="btnCloseReminder" class="btn primary">我知道了</button>
+        </div>
+      </div>
+    </div>
+    <!-- 打开页面时提示输入主密码（云端同步用） -->
+    <div id="giteePassPromptMask" class="modal-mask" style="display:none; z-index:260;">
+      <div class="modal" style="max-width: 460px;">
+        <h2>☁️ 云端同步：请输入主密码</h2>
+        <p style="font-size:12px; color:#666; margin-bottom:12px; line-height:1.7;">本次打开还没有输入主密码，云端同步暂时停着（本地待办照常保存，不受影响）。输入一次就会先拉取云端最新数据、再把本地改动上传。</p>
+        <input id="giteePassPromptInput" type="password" autocomplete="off" placeholder="主密码（加密用；不写进硬盘）" style="width:100%; padding:8px; border:1px solid #ccc; border-radius:6px;" />
+        <p id="giteePassPromptErr" style="display:none; font-size:12px; color:#d92d20; margin:8px 0 0;"></p>
+        <div class="modal-actions" style="margin-top:14px;">
+          <button id="btnGiteePassLater" class="btn">稍后再说（只存本地）</button>
+          <button id="btnGiteePassOk" class="btn primary">确定并同步</button>
         </div>
       </div>
     </div>

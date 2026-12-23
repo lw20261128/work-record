@@ -748,13 +748,53 @@ document.getElementById('btnSyncBackup').onclick = () => {
   showToast('已下载合并前备份。', 'info', 3000);
 };
 
+// 打开页面时如果还没输入主密码，就直接弹窗让她输一次（不用自己去管理面板找）
+function openGiteePassPrompt() {
+  const mask = document.getElementById('giteePassPromptMask');
+  if (!mask) return;
+  const input = document.getElementById('giteePassPromptInput');
+  const err = document.getElementById('giteePassPromptErr');
+  if (input) input.value = '';
+  if (err) { err.style.display = 'none'; err.textContent = ''; }
+  mask.style.display = 'flex';
+  if (input && input.focus) setTimeout(() => input.focus(), 60);
+}
+function closeGiteePassPrompt() {
+  const mask = document.getElementById('giteePassPromptMask');
+  if (mask) mask.style.display = 'none';
+}
+document.getElementById('btnGiteePassLater').onclick = () => {
+  closeGiteePassPrompt();
+  updateGiteeUI();     // 状态行会显示「未输入主密码」；本地数据照常保存
+};
+document.getElementById('btnGiteePassOk').onclick = async () => {
+  const input = document.getElementById('giteePassPromptInput');
+  const err = document.getElementById('giteePassPromptErr');
+  const v = (input && input.value) || '';
+  if (v.length < 8) {
+    if (err) { err.textContent = '主密码至少 8 位（就是你连接云端时设的那个）。'; err.style.display = 'block'; }
+    return;
+  }
+  rememberSessionPassword(v);
+  closeGiteePassPrompt();
+  updateGiteeUI();
+  const pulled = await giteePull({ silent: false });
+  if (pulled) await giteePush({ loud: true });   // 主密码不对时拉取会失败，就不推送，免得盖掉云端
+};
+document.getElementById('giteePassPromptInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter') document.getElementById('btnGiteePassOk').click();
+  if (e.key === 'Escape') document.getElementById('btnGiteePassLater').click();
+});
+
 function initGiteeUI() {
   const repoEl = document.getElementById('giteeRepoInput');
   if (repoEl && giteeRepo()) repoEl.value = giteeRepo();
   loadSessionPassword();
   updateGiteeUI();
-  // 主密码记在本次浏览器会话里：刷新后自动取回并拉取；关浏览器后要重输一次
-  if (giteeConnected() && giteePassword) giteePull({ silent: true });
+  // 主密码记在本次浏览器会话里：刷新后自动取回并拉取
+  if (giteeConnected() && giteePassword) { giteePull({ silent: true }); return; }
+  // 已连接但本次还没输过主密码 → 直接弹窗要一次
+  if (giteeConnected()) openGiteePassPrompt();
 }
 
 /* ================= 附件 ================= */
@@ -1861,6 +1901,13 @@ function renderAttachmentsView(r) {
   return `<div class="table-attachments">${imgs}${files}</div>`;
 }
 
+// 手机窄屏：录入时间与工作类型合并成一格、上下两行，省一列宽度
+function isNarrow() {
+  try { return !!(typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(max-width: 640px)').matches); }
+  catch (e) { return false; }
+}
+let lastNarrow = null;
+
 function render() {
   const kw = document.getElementById('searchInput').value.trim().toLowerCase();
   const fAlert = document.getElementById('filterAlert').value;
@@ -1895,6 +1942,8 @@ function render() {
   });
 
   visibleIds = new Set(list.map(r => r.id));
+  const narrow = isNarrow();
+  lastNarrow = narrow;
 
   tbody.innerHTML = '';
   document.getElementById('emptyTip').style.display = list.length ? 'none' : 'block';
@@ -1907,10 +1956,12 @@ function render() {
     if (r.id === editingId) tr.classList.add('editing');
 
     if (r.id === editingId) {
+      const timeCells = narrow
+        ? `<td class="date-cell">${fmt(r.created)}<div class="cat-in-date-edit">${buildSelect(options.category, r.category)}</div></td>`
+        : `<td>${fmt(r.created)}</td><td>${buildSelect(options.category, r.category)}</td>`;
       tr.innerHTML = `
         <td><input type="checkbox" class="row-check" data-id="${r.id}" ${selectedIds.has(r.id) ? 'checked' : ''} /></td>
-        <td>${fmt(r.created)}</td>
-        <td>${buildSelect(options.category, r.category)}</td>
+        ${timeCells}
         <td class="title-cell editing-title"><textarea class="inline-input inline-textarea" data-field="title" rows="3">${escapeHtml(r.title)}</textarea>${renderSubtasksEdit(r)}</td>
         <td>${buildSelect(options.priority, r.priority)}</td>
         <td>${buildSelect(options.progress, r.progress)}</td>
@@ -1920,10 +1971,12 @@ function render() {
       `;
       tr.querySelectorAll('textarea.inline-textarea').forEach(autoGrow);
     } else {
+      const timeCells = narrow
+        ? `<td class="date-cell">${fmt(r.created)}<div class="cat-in-date">${escapeHtml(r.category || '')}</div></td>`
+        : `<td>${fmt(r.created)}</td><td>${escapeHtml(r.category || '')}</td>`;
       tr.innerHTML = `
         <td><input type="checkbox" class="row-check" data-id="${r.id}" ${selectedIds.has(r.id) ? 'checked' : ''} /></td>
-        <td>${fmt(r.created)}</td>
-        <td>${escapeHtml(r.category || '')}</td>
+        ${timeCells}
         <td class="title-cell">
           <div class="title-text">${escapeHtml(r.title)}</div>
           ${renderSubtasksView(r)}
@@ -2304,20 +2357,19 @@ function renderManageTabs() {
   document.querySelectorAll('.mtab').forEach(btn => btn.classList.toggle('active', btn.dataset.tab === manageTab));
 
   const isAi = manageTab === 'ai';
-  const isPrompt = manageTab === 'prompt';
+  const isTools = manageTab === 'aitools';
   const isData = manageTab === 'data';
+  const isPanel = isAi || isTools || isData;
 
-  manageListEl.style.display = (isAi || isPrompt || isData) ? 'none' : 'block';
-  document.getElementById('catAddArea').style.display = (isAi || isPrompt || isData) ? 'none' : 'flex';
+  manageListEl.style.display = isPanel ? 'none' : 'block';
+  document.getElementById('catAddArea').style.display = isPanel ? 'none' : 'flex';
   document.getElementById('aiSettingsArea').style.display = isAi ? 'block' : 'none';
-  document.getElementById('promptSettingsArea').style.display = isPrompt ? 'block' : 'none';
+  document.getElementById('aiToolsArea').style.display = isTools ? 'block' : 'none';
   document.getElementById('dataSettingsArea').style.display = isData ? 'block' : 'none';
 
   if (isAi) {
     document.getElementById('apiKeyInput').value = localStorage.getItem(API_KEY_STORAGE) || '';
     document.getElementById('redactNamesInput').value = localStorage.getItem(REDACT_KEY) || '';
-  }
-  if (isPrompt) {
     document.getElementById('promptPolish').value = getPrompt('polish');
     document.getElementById('promptCorpus').value = getPrompt('corpus');
     document.getElementById('promptSummary').value = getPrompt('summary');
@@ -2472,7 +2524,7 @@ document.getElementById('btnExportExcel').onclick = () => {
 };
 
 function renderManageList() {
-  if (manageTab === 'ai' || manageTab === 'prompt' || manageTab === 'data') return;
+  if (manageTab === 'ai' || manageTab === 'aitools' || manageTab === 'data') return;
   manageListEl.innerHTML = options[manageTab].map((item, idx) => `<div class="cat-item"><span>${escapeHtml(item)}</span><button data-del-idx="${idx}">删除</button></div>`).join('');
   manageListEl.querySelectorAll('button[data-del-idx]').forEach(b => {
     b.onclick = () => {
@@ -2490,7 +2542,7 @@ document.getElementById('btnAddItem').onclick = () => {
   options[manageTab].push(name); saveSettings(); document.getElementById('newItemInput').value = ''; renderManageList(); refreshOptionSelects(); render();
 };
 document.getElementById('btnCloseManage').onclick = () => manageModalMask.style.display = 'none';
-manageModalMask.addEventListener('click', e => { if (e.target === manageModalMask) manageModalMask.style.display = 'none'; });
+// 点管理页灰色区域不再关闭（误点不再丢内容）；要关请点「关闭」或按 Esc
 
 /* ================= 启动 ================= */
 Promise.all([initDataFile(), initAttachDir(), initReportDir(), initPerfHandles()]).then(() => {
@@ -2499,3 +2551,8 @@ Promise.all([initDataFile(), initAttachDir(), initReportDir(), initPerfHandles()
   initGiteeUI();
   checkDailyReminder();
 }).catch(e => console.error('启动失败', e));
+
+// 窗口宽度跨过 640px 时重画一次表格（窄屏与宽屏的列结构不同）
+window.addEventListener('resize', () => {
+  if (lastNarrow !== null && lastNarrow !== isNarrow()) render();
+});
