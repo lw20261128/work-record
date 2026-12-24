@@ -2639,6 +2639,15 @@ document.getElementById('btnAddItem').onclick = () => {
 document.getElementById('btnCloseManage').onclick = () => manageModalMask.style.display = 'none';
 // 点管理页灰色区域不再关闭（误点不再丢内容）；要关请点「关闭」或按 Esc
 
+// 「⬆️ 更新到最新版」：带一个时间戳参数强制重新拉取网页（绕开 iOS 主屏缓存的旧 index.html）；
+// 拿到新的 index.html 后，里面的 app.js/style.css 都带 ?v=版本号，就会连带取到最新的代码。
+document.getElementById('btnForceUpdate').onclick = () => {
+  const base = location.pathname + location.search;
+  const sep = base.indexOf('?') >= 0 ? '&' : '?';
+  const url = base + sep + '_r=' + Date.now();
+  try { location.replace(url); } catch (e) { location.href = url; }
+};
+
 /* ================= 启动 ================= */
 Promise.all([initDataFile(), initAttachDir(), initReportDir(), initPerfHandles()]).then(() => {
   refreshOptionSelects();

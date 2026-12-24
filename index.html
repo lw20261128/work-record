@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>工作记录表</title>
-  <link rel="stylesheet" href="style.css?v=20261224b">
-  <script src="xlsx.full.min.js?v=20261224b"></script>
+  <link rel="stylesheet" href="style.css?v=20261224c">
+  <script src="xlsx.full.min.js?v=20261224c"></script>
   <script>
     if (typeof XLSX === 'undefined') {
       var _xlsxScript = document.createElement('script');
@@ -250,6 +250,7 @@
           <button id="btnAddItem" class="btn primary">添加</button>
         </div>
         <div class="modal-actions">
+          <button id="btnForceUpdate" class="btn">⬆️ 更新到最新版</button>
           <button id="btnCloseManage" class="btn">关闭</button>
         </div>
       </div>
@@ -328,6 +329,6 @@
     </div>
     <div id="toast" class="toast"></div>
   </div>
-  <script src="app.js?v=20261224b"></script>
+  <script src="app.js?v=20261224c"></script>
 </body>
 </html>
