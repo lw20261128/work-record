@@ -333,11 +333,13 @@ const GITEE_LOCAL_BAK_KEY = 'work_records_backup_before_sync_local';
 const GITEE_CLOUD_BAK_KEY = 'work_records_backup_before_sync_cloud';
 const GITEE_API_BASE = 'https://gitee.com/api/v5';
 const GITEE_FILE_PATH = 'todos.json';
-const GITEE_SCHEMA_VERSION = 1;
+const GITEE_SCHEMA_VERSION = 2;    // 2 = 记录 + 选项列表 + 删除墓碑（deleted）
 const GITEE_PBKDF2_ITER = 150000;
 const GITEE_PASS_SKEY = 'work_gitee_pass_session';
+const GITEE_PASS_LKEY = 'work_gitee_pass_local';
 
-// 主密码不进 localStorage，只记在本次浏览器会话（sessionStorage）：刷新不用再输，关掉浏览器/标签页即清空
+// 主密码默认只记在本次浏览器会话（sessionStorage）：刷新不用再输，关掉浏览器/标签页即清空。
+// 勾了「记住主密码」则另存到本设备（localStorage），下次打开不用再输；断开同步或取消勾选即清掉。
 let giteePassword = '';
 let giteePushTimer = null;
 let giteePushing = false;
@@ -356,8 +358,21 @@ function rememberSessionPassword(pass) {
     else sessionStorage.removeItem(GITEE_PASS_SKEY);
   } catch (e) {}
 }
+// 勾了「记住主密码」→ 把主密码存到本设备 localStorage；没勾 → 清掉本设备记的那份
+function setDevicePassword(pass, remember) {
+  try {
+    if (remember && pass) localStorage.setItem(GITEE_PASS_LKEY, pass);
+    else localStorage.removeItem(GITEE_PASS_LKEY);
+  } catch (e) {}
+}
+function devicePasswordRemembered() {
+  try { return !!localStorage.getItem(GITEE_PASS_LKEY); } catch (e) { return false; }
+}
 function loadSessionPassword() {
-  try { giteePassword = sessionStorage.getItem(GITEE_PASS_SKEY) || ''; } catch (e) { giteePassword = ''; }
+  let p = '';
+  try { p = sessionStorage.getItem(GITEE_PASS_SKEY) || ''; } catch (e) {}
+  if (!p) { try { p = localStorage.getItem(GITEE_PASS_LKEY) || ''; } catch (e) {} }
+  giteePassword = p;
 }
 
 function utf8ToBase64(str) { return btoa(unescape(encodeURIComponent(str))); }
@@ -399,9 +414,9 @@ async function decryptCloudEnvelope(env, password) {
   return JSON.parse(new TextDecoder().decode(plainBuf));
 }
 
-// 云端只存：待办记录 + 三个选项列表；脱敏名单、提示词、API Key 都不上云
+// 云端只存：待办记录 + 三个选项列表 + 删除墓碑；脱敏名单、提示词、API Key 都不上云
 function buildCloudPayload() {
-  return { schemaVersion: GITEE_SCHEMA_VERSION, savedAt: new Date().toISOString(), options: options, records: records };
+  return { schemaVersion: GITEE_SCHEMA_VERSION, savedAt: new Date().toISOString(), options: options, records: records, deleted: readTombstones() };
 }
 
 function mergeCloudOptions(cloudOpts) {
@@ -435,19 +450,77 @@ function saveSyncSnapshots(localList, cloudList) {
   } catch (e) { console.log('保存合并前备份失败', e); }
 }
 
+/* 删除墓碑：记下「哪个 id 被删过、什么时候删的」。
+   没有它的话，删除后自动推送前那一步「先拉云端合并」会把删掉的条目又并回本地，等于删不掉。 */
+const GITEE_DELETED_KEY = 'work_deleted_v1';
+const GITEE_TOMBSTONE_MAX = 500;                       // 最多留 500 条删除记录
+const GITEE_TOMBSTONE_TTL = 180 * 24 * 3600 * 1000;    // 超过 180 天的删除记录自动清掉
+
+function readTombstones() {
+  try {
+    const a = JSON.parse(localStorage.getItem(GITEE_DELETED_KEY) || '[]');
+    return Array.isArray(a) ? a.filter(x => x && x.id).map(x => ({ id: String(x.id), at: Number(x.at) || 0 })) : [];
+  } catch (e) { return []; }
+}
+function writeTombstones(list) {
+  const now = Date.now();
+  const byId = new Map();
+  (list || []).forEach(t => {
+    if (!t || !t.id) return;
+    const at = Number(t.at) || 0;
+    if (now - at > GITEE_TOMBSTONE_TTL) return;
+    const id = String(t.id);
+    byId.set(id, { id, at: Math.max(at, byId.has(id) ? byId.get(id).at : 0) });
+  });
+  const out = Array.from(byId.values()).sort((a, b) => b.at - a.at).slice(0, GITEE_TOMBSTONE_MAX);
+  try { localStorage.setItem(GITEE_DELETED_KEY, JSON.stringify(out)); } catch (e) { console.error(e); }
+  return out;
+}
+function addTombstones(ids) {
+  const now = Date.now();
+  const list = readTombstones();
+  (ids || []).forEach(id => { if (id) list.push({ id: String(id), at: now }); });
+  return writeTombstones(list);
+}
+function tombstoneMap(list) {
+  const m = new Map();
+  (list || readTombstones()).forEach(t => {
+    const at = Number(t.at) || 0;
+    const old = m.get(t.id);
+    if (old === undefined || at > old) m.set(t.id, at);
+  });
+  return m;
+}
+// 被删过、且删除时间不早于这条记录的时间 → 认为它确实该消失；删完之后又重新建的同名条目（timestamp 更新）会保留
+function isDeletedByTombstone(r, map) {
+  const at = (map || tombstoneMap()).get(r.id);
+  return at !== undefined && at >= (Number(r.timestamp) || 0);
+}
+
 // 把云端内容并进本地：和「导入数据」同一套去重（先 id，后 创建日+标题 兜底），同一条取较新
+// 被墓碑标记为「已删」的条目不会并回来；云端带来的删除记录也会让本地对应条目消失
 // 合并前先把两边的数据各存一份到本地备份，冲突条数一并返回给调用方提示
 function applyCloudPayload(payload) {
   const p = payload || {};
   const list = Array.isArray(p) ? p : (Array.isArray(p.records) ? p.records : []);
   const cloudRecords = normalizeRecords(list);
+  if (Array.isArray(p.deleted) && p.deleted.length) writeTombstones(readTombstones().concat(p.deleted));
+  const tomb = tombstoneMap();
   const localBefore = records.slice();
-  const conflicts = countCloudConflicts(localBefore, cloudRecords);
-  if (cloudRecords.length) saveSyncSnapshots(localBefore, cloudRecords);
-  records = mergeRecordLists(localBefore, cloudRecords);
+  const keep = arr => arr.filter(r => !isDeletedByTombstone(r, tomb));
+  const localLive = keep(localBefore);
+  const cloudLive = keep(cloudRecords);
+  const conflicts = countCloudConflicts(localLive, cloudLive);
+  if (cloudLive.length) saveSyncSnapshots(localLive, cloudLive);
+  records = mergeRecordLists(localLive, cloudLive);
   let optionsChanged = false;
   if (p.options && typeof p.options === 'object') optionsChanged = mergeCloudOptions(p.options);
-  return { added: records.length - localBefore.length, conflicts, optionsChanged, cloudCount: cloudRecords.length };
+  const beforeIds = new Set(localBefore.map(r => r.id));
+  const afterIds = new Set(records.map(r => r.id));
+  let added = 0, removed = 0;
+  records.forEach(r => { if (!beforeIds.has(r.id)) added++; });
+  localBefore.forEach(r => { if (!afterIds.has(r.id)) removed++; });
+  return { added, removed, conflicts, optionsChanged, cloudCount: cloudLive.length };
 }
 
 function persistRecordsLocalOnly() {
@@ -554,7 +627,7 @@ async function giteePull(opts) {
     localStorage.setItem(GITEE_LAST_SYNC_KEY, String(Date.now()));
     setGiteeState('ok');
     if (r.conflicts > 0) showToast(`合并：${r.conflicts} 条两边内容不一样，已按「取较新」保留；合并前两份数据已存本地备份（点「⬇️ 下载合并前备份」可导出）。`, 'error', 8000);
-    else if (!opts.silent) showToast(`已从云端拉取：新增 ${r.added} 条。`, 'info', 3500);
+    else if (!opts.silent) showToast(`已从云端拉取：新增 ${r.added} 条${r.removed ? `，按删除记录去掉 ${r.removed} 条` : ''}。`, 'info', 3500);
     return true;
   } catch (e) {
     setGiteeState('error', e.message || String(e));
@@ -648,9 +721,11 @@ document.getElementById('btnGiteeConnect').onclick = async () => {
   const tokenEl = document.getElementById('giteeTokenInput');
   const repoEl = document.getElementById('giteeRepoInput');
   const passEl = document.getElementById('giteePassInput');
+  const rememberEl = document.getElementById('giteePassRemember');
   const token = ((tokenEl && tokenEl.value) || '').trim();
   const repoFull = parseRepoFullName(repoEl && repoEl.value);
   const pass = (passEl && passEl.value) || '';
+  const remember = !!(rememberEl && rememberEl.checked);
   if (!token) { showToast('请先在「Gitee 私人令牌」框里粘贴令牌（只勾 projects 权限）。', 'error', 5000); return; }
   if (!/^[\w.-]+\/[\w.-]+$/.test(repoFull)) { showToast('仓库要写成「你的Gitee用户名/仓库名」，例如 liuwei/work-record-data。', 'error', 5000); return; }
   if (pass.length < 8) { showToast('主密码至少 8 位——它用来加密云端数据，忘了就打不开云端了。', 'error', 5000); return; }
@@ -688,6 +763,7 @@ document.getElementById('btnGiteeConnect').onclick = async () => {
       localStorage.setItem(GITEE_TOKEN_KEY, token);
       localStorage.setItem(GITEE_REPO_KEY, repoFullName);
       rememberSessionPassword(pass);
+      setDevicePassword(pass, remember);
       merged = applyCloudPayload(payload);
       persistRecordsLocalOnly();
       saveToFile();
@@ -696,6 +772,7 @@ document.getElementById('btnGiteeConnect').onclick = async () => {
       localStorage.setItem(GITEE_TOKEN_KEY, token);
       localStorage.setItem(GITEE_REPO_KEY, repoFullName);
       rememberSessionPassword(pass);
+      setDevicePassword(pass, remember);
     }
     if (passEl) passEl.value = '';
     const pushed = await giteePush({ silent: true });
@@ -711,7 +788,11 @@ document.getElementById('btnGiteeConnect').onclick = async () => {
 
 document.getElementById('btnGiteeSyncNow').onclick = async () => {
   const passEl = document.getElementById('giteePassInput');
-  if (passEl && passEl.value) rememberSessionPassword(passEl.value);
+  const rememberEl = document.getElementById('giteePassRemember');
+  if (passEl && passEl.value) {
+    rememberSessionPassword(passEl.value);
+    setDevicePassword(passEl.value, !!(rememberEl && rememberEl.checked));
+  }
   if (!giteeConnected()) { showToast('还没连接云端同步：先填主密码、令牌、仓库，再点「连接并开启同步」。', 'error', 5000); return; }
   if (!giteePassword) { showToast('请先在「主密码」框里输入主密码，再点「🔄 立即同步」。', 'error', 5000); return; }
   const pulled = await giteePull({ silent: false });
@@ -724,10 +805,12 @@ document.getElementById('btnGiteeDisconnect').onclick = () => {
   clearTimeout(giteePushTimer);
   pendingCloudPull = false;
   rememberSessionPassword('');
+  setDevicePassword('', false);
   localStorage.removeItem(GITEE_TOKEN_KEY);
   localStorage.removeItem(GITEE_REPO_KEY);
   localStorage.removeItem(GITEE_LAST_SYNC_KEY);
   ['giteeTokenInput', 'giteePassInput'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+  const remEl = document.getElementById('giteePassRemember'); if (remEl) remEl.checked = false;
   giteeState = 'idle'; giteeStateMsg = '';
   updateGiteeUI();
   showToast('已断开云端同步，本地待办保留不动。', 'info', 4000);
@@ -754,8 +837,10 @@ function openGiteePassPrompt() {
   if (!mask) return;
   const input = document.getElementById('giteePassPromptInput');
   const err = document.getElementById('giteePassPromptErr');
+  const remEl = document.getElementById('giteePassPromptRemember');
   if (input) input.value = '';
   if (err) { err.style.display = 'none'; err.textContent = ''; }
+  if (remEl) remEl.checked = devicePasswordRemembered();
   mask.style.display = 'flex';
   if (input && input.focus) setTimeout(() => input.focus(), 60);
 }
@@ -770,12 +855,14 @@ document.getElementById('btnGiteePassLater').onclick = () => {
 document.getElementById('btnGiteePassOk').onclick = async () => {
   const input = document.getElementById('giteePassPromptInput');
   const err = document.getElementById('giteePassPromptErr');
+  const remEl = document.getElementById('giteePassPromptRemember');
   const v = (input && input.value) || '';
   if (v.length < 8) {
     if (err) { err.textContent = '主密码至少 8 位（就是你连接云端时设的那个）。'; err.style.display = 'block'; }
     return;
   }
   rememberSessionPassword(v);
+  setDevicePassword(v, !!(remEl && remEl.checked));
   closeGiteePassPrompt();
   updateGiteeUI();
   const pulled = await giteePull({ silent: false });
@@ -789,6 +876,8 @@ document.getElementById('giteePassPromptInput').addEventListener('keydown', e =>
 function initGiteeUI() {
   const repoEl = document.getElementById('giteeRepoInput');
   if (repoEl && giteeRepo()) repoEl.value = giteeRepo();
+  const remEl = document.getElementById('giteePassRemember');
+  if (remEl) remEl.checked = devicePasswordRemembered();
   loadSessionPassword();
   updateGiteeUI();
   // 主密码记在本次浏览器会话里：刷新后自动取回并拉取
@@ -1755,7 +1844,12 @@ function renderCalendar() {
   const currentRealYear = today.getFullYear();
   document.getElementById('calYearText').textContent = `${calYear}年`;
 
-  document.getElementById('btnBackToCurrent').style.display = (calYear === currentRealYear && selMonth === today.getMonth()) ? 'none' : 'inline-block';
+  // 「📅 回到本月」常显；当前已经在本月时灰掉不可点
+  const backBtn = document.getElementById('btnBackToCurrent');
+  if (backBtn) {
+    backBtn.disabled = (calYear === currentRealYear && selMonth === today.getMonth());
+    backBtn.title = backBtn.disabled ? '当前已经是本月' : '回到本月，只看本月录入的事项';
+  }
 
   calMonthsEl.innerHTML = '';
   MONTH_NAMES.forEach((name, idx) => {
@@ -2052,6 +2146,7 @@ document.getElementById('btnBatchDel').onclick = () => {
   const ids = idsInView();
   if (!ids.length) { showToast('没有选中的可见记录', 'info', 2500); return; }
   if (confirm(`确定删除选中的 ${ids.length} 条？`)) {
+    addTombstones(ids);
     records = records.filter(r => !ids.includes(r.id));
     saveData(); selectedIds.clear(); render();
   }
@@ -2115,7 +2210,7 @@ tbody.addEventListener('click', e => {
   else if (act === 'save') saveInline(id);
   else if (act === 'done') { rec.progress = STATUS_DONE; saveData(); render(); }
   else if (act === 'copy') { const newRec = { ...rec, id: uid(), progress: firstOf(options.progress), due: '', subtasks: (rec.subtasks || []).map(s => ({ id: uid(), text: s.text, done: false })), created: todayStr(), timestamp: Date.now() }; records.push(newRec); saveData(); render(); }
-  else if (act === 'del') { if (confirm('确定删除？')) { records = records.filter(r => r.id !== id); selectedIds.delete(id); saveData(); render(); } }
+  else if (act === 'del') { if (confirm('确定删除？')) { addTombstones([id]); records = records.filter(r => r.id !== id); selectedIds.delete(id); saveData(); render(); } }
 });
 
 function saveInline(id) {

@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>工作记录表</title>
-  <link rel="stylesheet" href="style.css">
-  <script src="xlsx.full.min.js"></script>
+  <link rel="stylesheet" href="style.css?v=20261224b">
+  <script src="xlsx.full.min.js?v=20261224b"></script>
   <script>
     if (typeof XLSX === 'undefined') {
       var _xlsxScript = document.createElement('script');
@@ -46,7 +46,7 @@
           <button id="btnYearNext" class="cal-year-btn">▶</button>
         </div>
         <div class="cal-months" id="calMonths"></div>
-        <button id="btnBackToCurrent" class="btn" style="margin-left: auto; font-size:12px; padding:4px 8px; display:none;">📍 回到本月</button>
+        <button id="btnBackToCurrent" class="cal-now-btn">📅 回到本月</button>
       </div>
       <div class="cal-tip" id="calTip">当前显示：全部工作事项</div>
     </section>
@@ -217,7 +217,8 @@
             <p style="font-size:11px; color:#666; margin:0; line-height:1.6;">手机上也能用这个：下载的 .json 可传到电脑，用上面「导入数据（合并去重）」合回去。</p>
             <hr style="border:none; border-top:1px solid #eee; margin:4px 0;">
             <p style="font-size:12px; font-weight:600; margin:0;">☁️ 云端同步（Gitee 私有仓库 · 加密上传）—— PC 和手机共用同一份待办</p>
-            <input id="giteePassInput" type="password" autocomplete="off" placeholder="主密码（加密用；本次标签页开着期间记着，刷新不用再输）" style="padding:8px; border:1px solid #ccc; border-radius:6px;" />
+            <input id="giteePassInput" type="password" autocomplete="off" placeholder="主密码（加密用：按 F5 刷新不用再输）" style="padding:8px; border:1px solid #ccc; border-radius:6px;" />
+            <label style="font-size:12px; color:#444; display:flex; align-items:center; gap:6px;"><input id="giteePassRemember" type="checkbox" /> 记住主密码（本设备下次打开不用再输）</label>
             <input id="giteeTokenInput" type="password" autocomplete="off" placeholder="Gitee 私人令牌（只勾 projects 权限）" style="padding:8px; border:1px solid #ccc; border-radius:6px;" />
             <input id="giteeRepoInput" type="text" autocomplete="off" placeholder="仓库：你的Gitee用户名/work-record-data（必须是私有仓库）" style="padding:8px; border:1px solid #ccc; border-radius:6px;" />
             <button id="btnGiteeConnect" class="btn primary">连接并开启同步</button>
@@ -225,7 +226,7 @@
             <button id="btnGiteeSyncNow" class="btn" style="display:none;">🔄 立即同步</button>
             <button id="btnGiteeDisconnect" class="btn" style="display:none;">断开云端同步</button>
             <button id="btnSyncBackup" class="btn" style="display:none;">⬇️ 下载合并前备份</button>
-            <p style="font-size:11px; color:#666; margin:0; line-height:1.6;">说明：云端只存「待办记录 + 三个选项列表」，上传前用主密码加密（AES-256-GCM），Gitee 上只能看到密文；脱敏名单、提示词、API Key 都不上传。主密码不存进硬盘（不进 localStorage），只在本次标签页打开期间记着：按 F5 刷新不用再输；关掉浏览器、关掉标签页或新开标签页后要再输一次。</p>
+            <p style="font-size:11px; color:#666; margin:0; line-height:1.6;">说明：云端只存「待办记录 + 三个选项列表」，上传前用主密码加密（AES-256-GCM），Gitee 上只能看到密文；脱敏名单、提示词、API Key 都不上传。主密码默认不写进硬盘，只在本次标签页打开期间记着：按 F5 刷新不用再输，关掉浏览器/标签页或新开标签页后要再输一次；勾选上面的「记住主密码」，才会把它存到这台设备（本设备下次打开不用再输，断开同步或取消勾选即清除）。</p>
           </div>
         </div>
 
@@ -316,7 +317,8 @@
       <div class="modal" style="max-width: 460px;">
         <h2>☁️ 云端同步：请输入主密码</h2>
         <p style="font-size:12px; color:#666; margin-bottom:12px; line-height:1.7;">本次打开还没有输入主密码，云端同步暂时停着（本地待办照常保存，不受影响）。输入一次就会先拉取云端最新数据、再把本地改动上传。</p>
-        <input id="giteePassPromptInput" type="password" autocomplete="off" placeholder="主密码（加密用；不写进硬盘）" style="width:100%; padding:8px; border:1px solid #ccc; border-radius:6px;" />
+        <input id="giteePassPromptInput" type="password" autocomplete="off" placeholder="主密码（加密用）" style="width:100%; padding:8px; border:1px solid #ccc; border-radius:6px;" />
+        <label style="font-size:12px; color:#444; display:flex; align-items:center; gap:6px; margin-top:8px;"><input id="giteePassPromptRemember" type="checkbox" /> 记住主密码（本设备下次打开不用再输）</label>
         <p id="giteePassPromptErr" style="display:none; font-size:12px; color:#d92d20; margin:8px 0 0;"></p>
         <div class="modal-actions" style="margin-top:14px;">
           <button id="btnGiteePassLater" class="btn">稍后再说（只存本地）</button>
@@ -326,6 +328,6 @@
     </div>
     <div id="toast" class="toast"></div>
   </div>
-  <script src="app.js"></script>
+  <script src="app.js?v=20261224b"></script>
 </body>
 </html>

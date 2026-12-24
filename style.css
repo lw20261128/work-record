@@ -76,6 +76,12 @@ body {
 .cal-btn.today { border-color: #2f6feb; color: #2f6feb; font-weight: 600; }
 .cal-btn.today.active { color: #fff; }
 .cal-tip { margin-top: 8px; font-size: 12px; color: #667085; }
+.cal-now-btn {
+  margin-left: auto; font-size: 12px; padding: 4px 10px; border: 1px solid #2f6feb;
+  background: #fff; color: #2f6feb; border-radius: 6px; cursor: pointer; white-space: nowrap;
+}
+.cal-now-btn:hover { background: #eef4ff; }
+.cal-now-btn[disabled] { color: #98a2b3; border-color: #d0d5dd; background: #f9fafb; cursor: default; }
 
 .filters {
   display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 18px;
@@ -205,17 +211,18 @@ td.editing-remark { min-width: 200px; white-space: normal; }
   .table-wrap { padding: 10px; }
   th, td { padding: 10px 8px; }
   
-  .cal-month-row { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 8px; align-items: center; }
-  .cal-month-row::-webkit-scrollbar { display: none; }
-  .cal-months { flex-wrap: nowrap; }
+  /* 1~12 月自动换行，不再横向滚动 */
+  .cal-month-row { flex-wrap: wrap; gap: 8px; }
+  .cal-months { flex-wrap: wrap; flex: 1 1 100%; }
   
   .calendar { padding: 10px; }
   .cal-btn { padding: 4px 10px; font-size: 12px; }
   .quick-add { padding: 8px 10px; }
   
-  /* 手机窄屏：录入时间与工作类型合并成一格两行，其余列照旧横向滑动 */
-  table { min-width: 700px; }
-  td.title-cell { min-width: 150px; max-width: 190px; }
+  /* 手机窄屏：录入时间与工作类型合并成一格两行；工作内容拉宽（≈ 原内容列 + 紧急列 + 进度列），
+     紧急程度与进度被推到屏幕右侧，左滑查看 */
+  table { min-width: 1080px; }
+  td.title-cell { min-width: 370px; max-width: 480px; }
   .th-category { display: none; }
   .th-narrow-only { display: inline; }
   .date-cell { white-space: nowrap; }
