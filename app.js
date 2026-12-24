@@ -2099,7 +2099,8 @@ function render() {
         tr.querySelectorAll('textarea.inline-textarea').forEach(autoGrow);
       }
     } else if (narrow) {
-      // 手机折叠态：整行只留「时间/类型 + 工作内容」两列铺满屏幕，其余列收进展开详情
+      // 手机折叠态：整行只留「时间/类型 + 工作内容」两列铺满屏幕，其余列收进展开详情。
+      // 展开内容直接嵌进「工作内容」列里（不另起整行），左列随整行高度自然延下来。
       const expanded = expandedIds.has(r.id);
       tr.classList.add('m-row');
       tr.innerHTML = `
@@ -2109,6 +2110,14 @@ function render() {
           <div class="title-text">${r.src === 'mobile' ? '<span class="src-mobile" title="来自手机录入">📱</span>' : ''}${escapeHtml(r.title)}</div>
           ${renderSubtasksView(r)}
           <div class="m-titlebar"><button class="m-toggle" data-mtoggle="${r.id}">${expanded ? '▾ 收起' : '▸ 详情'}</button></div>
+          ${expanded ? `<div class="m-detail-grid">
+            <div class="m-detail-row"><span class="m-detail-k">紧急程度</span><span class="tag ${priorityClass(r.priority)}">${escapeHtml(r.priority)}</span></div>
+            <div class="m-detail-row"><span class="m-detail-k">进度</span><span class="m-detail-v">${escapeHtml(r.progress)}</span></div>
+            <div class="m-detail-row"><span class="m-detail-k">完成时限</span><span class="m-detail-v">${fmt(r.due) || '—'}</span></div>
+            <div class="m-detail-row"><span class="m-detail-k">备注</span><span class="m-detail-v">${escapeHtml(r.remark || '') || '—'}</span></div>
+            ${(r.attachments && r.attachments.length) ? `<div class="m-detail-row"><span class="m-detail-k">附件</span><span class="m-detail-v">${renderAttachmentsView(r)}</span></div>` : ''}
+            <div class="m-detail-actions row-actions">${rowActionButtons(r)}</div>
+          </div>` : ''}
         </td>
         <td class="m-hide"><span class="tag ${priorityClass(r.priority)}">${escapeHtml(r.priority)}</span></td>
         <td class="m-hide">${escapeHtml(r.progress)}</td>
@@ -2133,21 +2142,6 @@ function render() {
       `;
     }
     tbody.appendChild(tr);
-
-    // 手机：展开态在该条下面插一行只读详情（可同时展开多条）
-    if (narrow && r.id !== editingId && expandedIds.has(r.id)) {
-      const dtr = document.createElement('tr');
-      dtr.className = 'm-detail';
-      dtr.innerHTML = `<td colspan="8"><div class="m-detail-grid">
-        <div class="m-detail-row"><span class="m-detail-k">紧急程度</span><span class="tag ${priorityClass(r.priority)}">${escapeHtml(r.priority)}</span></div>
-        <div class="m-detail-row"><span class="m-detail-k">进度</span><span class="m-detail-v">${escapeHtml(r.progress)}</span></div>
-        <div class="m-detail-row"><span class="m-detail-k">完成时限</span><span class="m-detail-v">${fmt(r.due) || '—'}</span></div>
-        <div class="m-detail-row"><span class="m-detail-k">备注</span><span class="m-detail-v">${escapeHtml(r.remark || '') || '—'}</span></div>
-        ${(r.attachments && r.attachments.length) ? `<div class="m-detail-row"><span class="m-detail-k">附件</span><span class="m-detail-v">${renderAttachmentsView(r)}</span></div>` : ''}
-        <div class="m-detail-actions row-actions">${rowActionButtons(r)}</div>
-      </div></td>`;
-      tbody.appendChild(dtr);
-    }
   });
 
   updateBatchBar();

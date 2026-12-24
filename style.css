@@ -250,9 +250,11 @@ td.editing-remark { min-width: 200px; white-space: normal; }
   }
   .m-toggle:hover { background: #f2f4f7; }
 
-  /* 展开态：只读详情行 */
-  tr.m-detail > td { background: #f9fafb; border-right: none; padding-top: 10px; padding-bottom: 12px; }
-  .m-detail-grid { display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: #475467; }
+  /* 展开态：只读详情面板，直接嵌在「工作内容」列里（不另起整行） */
+  .m-detail-grid {
+    margin-top: 8px; padding: 10px 12px; background: #f9fafb; border-radius: 6px;
+    display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: #475467;
+  }
   .m-detail-row { display: flex; gap: 8px; align-items: flex-start; }
   .m-detail-k { flex: none; width: 60px; color: #98a2b3; }
   .m-detail-v { white-space: pre-wrap; word-break: break-word; }
