@@ -150,6 +150,7 @@ function normalizeRecord(r) {
   }
   out.due = out.due ? String(out.due).slice(0, 10) : '';
   out.remark = String(out.remark || '');
+  out.src = out.src === 'mobile' ? 'mobile' : '';   // 来源标记：'mobile' = 手机录入，其余为空（电脑录入）
   if (!Array.isArray(out.subtasks)) out.subtasks = [];
   if (!Array.isArray(out.attachments)) out.attachments = [];
   return out;
@@ -164,6 +165,16 @@ function readLocalRecords() {
   } catch { return []; }
 }
 function newestTs(arr) { return arr.reduce((m, r) => Math.max(m, Number(r.timestamp) || 0), 0); }
+
+// 是否为手机设备（iPhone/iPad/安卓手机）：给新建的待办打「来自移动端」的来源标记
+function isMobileDevice() {
+  try {
+    const ua = String((navigator && navigator.userAgent) || '');
+    if (/iPhone|iPad|iPod|Android|Mobile|Windows Phone/i.test(ua)) return true;
+    if (/Macintosh/.test(ua) && Number((navigator && navigator.maxTouchPoints) || 0) > 1) return true;  // iPadOS 13+ 伪装成 Mac
+    return false;
+  } catch (e) { return false; }
+}
 
 // 记录合并：并集、按 id 或「创建日+标题」去重；同一事项两边都有时取时间戳较新的一份
 function mergeRecordLists(base, extra) {
@@ -626,7 +637,7 @@ async function giteePull(opts) {
     refreshOptionSelects(); renderCalendar(); render();
     localStorage.setItem(GITEE_LAST_SYNC_KEY, String(Date.now()));
     setGiteeState('ok');
-    if (r.conflicts > 0) showToast(`合并：${r.conflicts} 条两边内容不一样，已按「取较新」保留；合并前两份数据已存本地备份（点「⬇️ 下载合并前备份」可导出）。`, 'error', 8000);
+    if (r.conflicts > 0) showToast(`已合并：其中 ${r.conflicts} 条在本机或另一台设备上被改过，已自动保留较新的那一版（合并前的两份数据已存本地备份，可点「⬇️ 下载合并前备份」导出）。`, 'info', 7000);
     else if (!opts.silent) showToast(`已从云端拉取：新增 ${r.added} 条${r.removed ? `，按删除记录去掉 ${r.removed} 条` : ''}。`, 'info', 3500);
     return true;
   } catch (e) {
@@ -778,7 +789,7 @@ document.getElementById('btnGiteeConnect').onclick = async () => {
     const pushed = await giteePush({ silent: true });
     if (!pushed) scheduleCloudPush();
     setGiteeState(pushed ? 'ok' : 'error', pushed ? '' : '连接成功，但第一次上传没成功（稍后会自动再试）');
-    if (merged && merged.conflicts > 0) showToast(`连接成功；合并时发现 ${merged.conflicts} 条两边内容不一样（已按取较新保留，并先存了两份备份）。`, 'error', 8000);
+    if (merged && merged.conflicts > 0) showToast(`连接成功；其中 ${merged.conflicts} 条在本机或云端被改过，已自动保留较新的那一版（先存了两份合并前备份）。`, 'info', 7000);
     else showToast('云端同步已开启：' + repoFullName + '。以后每次保存会自动加密上传。', 'info', 5000);
   } catch (e) {
     setGiteeState('error', e.message || String(e));
@@ -1916,7 +1927,7 @@ function checkDailyReminder() {
 document.getElementById('btnCloseReminder').onclick = () => document.getElementById('dailyReminderMask').style.display = 'none';
 window.reminderDone = function(id) {
   const rec = records.find(r => r.id === id);
-  if (rec) { rec.progress = STATUS_DONE; saveData(); render(); document.getElementById('dailyReminderMask').style.display = 'none'; }
+  if (rec) { rec.progress = STATUS_DONE; rec.timestamp = Date.now(); saveData(); render(); document.getElementById('dailyReminderMask').style.display = 'none'; }
 };
 window.reminderEdit = function(id) {
   editingId = id;
@@ -2072,7 +2083,7 @@ function render() {
         <td><input type="checkbox" class="row-check" data-id="${r.id}" ${selectedIds.has(r.id) ? 'checked' : ''} /></td>
         ${timeCells}
         <td class="title-cell">
-          <div class="title-text">${escapeHtml(r.title)}</div>
+          <div class="title-text">${r.src === 'mobile' ? '<span class="src-mobile" title="来自手机录入">📱</span>' : ''}${escapeHtml(r.title)}</div>
           ${renderSubtasksView(r)}
           ${renderAttachmentsView(r)}
         </td>
@@ -2163,7 +2174,7 @@ document.getElementById('quickInput').onkeydown = e => {
 
 function quickSave() {
   const input = document.getElementById('quickInput'); const text = input.value.trim(); if (!text) return;
-  records.push(normalizeRecord({ id: uid(), title: text, category: firstOf(options.category), priority: options.priority.includes('一般') ? '一般' : firstOf(options.priority), progress: firstOf(options.progress) || '未开始', due: getDefaultDueDate(), remark: '', subtasks: [], attachments: [], created: todayStr(), timestamp: Date.now() }));
+  records.push(normalizeRecord({ id: uid(), title: text, category: firstOf(options.category), priority: options.priority.includes('一般') ? '一般' : firstOf(options.priority), progress: firstOf(options.progress) || '未开始', due: getDefaultDueDate(), remark: '', subtasks: [], attachments: [], created: todayStr(), timestamp: Date.now(), src: isMobileDevice() ? 'mobile' : '' }));
   saveData(); input.value = ''; renderCalendar(); render();
 }
 
@@ -2184,7 +2195,7 @@ tbody.addEventListener('click', e => {
     if (rec) {
       const st = (rec.subtasks || []).find(s => s.id === cb.dataset.stid);
       if (st) {
-        st.done = cb.checked; saveData();
+        st.done = cb.checked; rec.timestamp = Date.now(); saveData();
         // 局部更新计数与删除线，避免整表重绘导致展开状态丢失
         const item = cb.closest('.subtask-item');
         if (item) item.classList.toggle('done', cb.checked);
@@ -2197,9 +2208,9 @@ tbody.addEventListener('click', e => {
   }
 
   const addBtn = e.target.closest('[data-stadd]');
-  if (addBtn) { const rec = records.find(r => r.id === addBtn.dataset.stadd); if (rec) { collectSubtasksFromEditingRow(rec); rec.subtasks.push({ id: uid(), text: '', done: false }); saveData(); render(); } return; }
+  if (addBtn) { const rec = records.find(r => r.id === addBtn.dataset.stadd); if (rec) { collectSubtasksFromEditingRow(rec); rec.subtasks.push({ id: uid(), text: '', done: false }); rec.timestamp = Date.now(); saveData(); render(); } return; }
   const delBtn = e.target.closest('[data-stdel]');
-  if (delBtn) { const rec = records.find(r => r.id === editingId); if (rec) { collectSubtasksFromEditingRow(rec); rec.subtasks = rec.subtasks.filter(s => s.id !== delBtn.dataset.stdel); saveData(); render(); } return; }
+  if (delBtn) { const rec = records.find(r => r.id === editingId); if (rec) { collectSubtasksFromEditingRow(rec); rec.subtasks = rec.subtasks.filter(s => s.id !== delBtn.dataset.stdel); rec.timestamp = Date.now(); saveData(); render(); } return; }
 
   const btn = e.target.closest('button[data-act]');
   if (!btn) return;
@@ -2208,8 +2219,8 @@ tbody.addEventListener('click', e => {
   if (act === 'edit') { editingId = id; render(); }
   else if (act === 'cancel') { editingId = null; render(); }
   else if (act === 'save') saveInline(id);
-  else if (act === 'done') { rec.progress = STATUS_DONE; saveData(); render(); }
-  else if (act === 'copy') { const newRec = { ...rec, id: uid(), progress: firstOf(options.progress), due: '', subtasks: (rec.subtasks || []).map(s => ({ id: uid(), text: s.text, done: false })), created: todayStr(), timestamp: Date.now() }; records.push(newRec); saveData(); render(); }
+  else if (act === 'done') { rec.progress = STATUS_DONE; rec.timestamp = Date.now(); saveData(); render(); }
+  else if (act === 'copy') { const newRec = { ...rec, id: uid(), progress: firstOf(options.progress), due: '', subtasks: (rec.subtasks || []).map(s => ({ id: uid(), text: s.text, done: false })), created: todayStr(), timestamp: Date.now(), src: isMobileDevice() ? 'mobile' : '' }; records.push(newRec); saveData(); render(); }
   else if (act === 'del') { if (confirm('确定删除？')) { addTombstones([id]); records = records.filter(r => r.id !== id); selectedIds.delete(id); saveData(); render(); } }
 });
 
@@ -2232,6 +2243,7 @@ function saveInline(id) {
   const newSubs = [];
   tr.querySelectorAll('[data-strow]').forEach(row => { const text = row.querySelector('.st-text').value.trim(); if (text) newSubs.push({ id: row.dataset.strow, text, done: row.querySelector('.st-done').checked }); });
   rec.subtasks = newSubs;
+  rec.timestamp = Date.now();
   saveData(); editingId = null; render();
 }
 function collectSubtasksFromEditingRow(rec) {
@@ -2427,7 +2439,8 @@ workForm.onsubmit = e => {
     title: document.getElementById('fTitle').value.trim(), category: document.getElementById('fCategory').value,
     priority: document.getElementById('fPriority').value, progress: document.getElementById('fProgress').value,
     due: document.getElementById('fDue').value, remark: document.getElementById('fRemark').value.trim(),
-    subtasks, attachments: currentAttachments, created: todayStr(), timestamp: Date.now()
+    subtasks, attachments: currentAttachments, created: todayStr(), timestamp: Date.now(),
+    src: isMobileDevice() ? 'mobile' : ''
   };
   if (!data.title) return;
 

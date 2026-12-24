@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>工作记录表</title>
-  <link rel="stylesheet" href="style.css?v=20261224c">
-  <script src="xlsx.full.min.js?v=20261224c"></script>
+  <link rel="stylesheet" href="style.css?v=20261224d">
+  <script src="xlsx.full.min.js?v=20261224d"></script>
   <script>
     if (typeof XLSX === 'undefined') {
       var _xlsxScript = document.createElement('script');
@@ -81,7 +81,7 @@
         <thead>
           <tr>
             <th style="width:36px;"><input type="checkbox" id="checkAll" /></th>
-            <th style="width:110px;">录入时间<span class="th-narrow-only">/类型</span></th>
+            <th class="th-time"><span class="th-time-full">录入时间</span><span class="th-time-short">时间</span><span class="th-narrow-only">/类型</span></th>
             <th class="th-category" style="width:100px;">工作类型</th>
             <th>工作内容</th>
             <th style="width:90px;">紧急程度</th>
@@ -329,6 +329,6 @@
     </div>
     <div id="toast" class="toast"></div>
   </div>
-  <script src="app.js?v=20261224c"></script>
+  <script src="app.js?v=20261224d"></script>
 </body>
 </html>
