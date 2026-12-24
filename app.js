@@ -44,6 +44,8 @@ let editingId = null;
 let manageTab = 'category';
 let selectedIds = new Set();
 let summaryFilterActive = false;
+// 手机折叠态里已展开详情的记录 id（只记内存，不持久化；刷新即全部收起）
+let expandedIds = new Set();
 
 // AI 提示词缓存
 function getPrompt(type) { return localStorage.getItem(`work_prompt_${type}`) || DEFAULT_PROMPTS[type]; }
@@ -1983,6 +1985,10 @@ function priorityClass(p) {
   return ['urgent', 'normal', 'longterm'][idx] || 'normal';
 }
 function buildSelect(list, selected) { return `<select class="inline-input">${list.map(o => `<option value="${escapeHtml(o)}"${o === selected ? ' selected' : ''}>${escapeHtml(o)}</option>`).join('')}</select>`; }
+// 一行操作按钮（查看态）：编辑 / 复制 / 完成 / 删除 —— 宽屏表格与手机展开区共用
+function rowActionButtons(r) {
+  return `<button data-act="edit" data-id="${r.id}">编辑</button><button data-act="copy" data-id="${r.id}">复制</button>${r.progress !== STATUS_DONE ? `<button data-act="done" data-id="${r.id}">完成</button>` : ''}<button data-act="del" data-id="${r.id}" class="btn danger" style="border:none;">删除</button>`;
+}
 
 function renderSubtasksView(r) {
   const st = r.subtasks || []; if (!st.length) return '';
@@ -2061,27 +2067,59 @@ function render() {
     if (r.id === editingId) tr.classList.add('editing');
 
     if (r.id === editingId) {
-      const timeCells = narrow
-        ? `<td class="date-cell">${fmt(r.created)}<div class="cat-in-date-edit">${buildSelect(options.category, r.category)}</div></td>`
-        : `<td>${fmt(r.created)}</td><td>${buildSelect(options.category, r.category)}</td>`;
+      if (narrow) {
+        // 手机：编辑态整行仍是两列，可改的字段竖排在「工作内容」格里，避免横向滑动
+        tr.classList.add('m-edit');
+        tr.innerHTML = `
+          <td class="date-cell">${fmt(r.created)}<div class="cat-in-date-edit">${buildSelect(options.category, r.category)}</div></td>
+          <td class="title-cell editing-title" colspan="8">
+            <textarea class="inline-input inline-textarea" data-field="title" rows="3">${escapeHtml(r.title)}</textarea>
+            ${renderSubtasksEdit(r)}
+            <div class="m-edit-fields">
+              <label>紧急程度${buildSelect(options.priority, r.priority)}</label>
+              <label>进度${buildSelect(options.progress, r.progress)}</label>
+              <label>完成时限<input class="inline-input" type="date" data-field="due" value="${r.due ? String(r.due).slice(0, 10) : ''}" /></label>
+              <label>备注<textarea class="inline-input inline-textarea" data-field="remark" rows="2">${escapeHtml(r.remark || '')}</textarea></label>
+            </div>
+            <div class="row-actions" style="margin-top:10px;"><button class="btn primary" data-act="save" data-id="${r.id}">保存</button><button class="btn" data-act="cancel" data-id="${r.id}">取消</button></div>
+          </td>
+        `;
+        tr.querySelectorAll('textarea.inline-textarea').forEach(autoGrow);
+      } else {
+        tr.innerHTML = `
+          <td><input type="checkbox" class="row-check" data-id="${r.id}" ${selectedIds.has(r.id) ? 'checked' : ''} /></td>
+          <td>${fmt(r.created)}</td><td>${buildSelect(options.category, r.category)}</td>
+          <td class="title-cell editing-title"><textarea class="inline-input inline-textarea" data-field="title" rows="3">${escapeHtml(r.title)}</textarea>${renderSubtasksEdit(r)}</td>
+          <td>${buildSelect(options.priority, r.priority)}</td>
+          <td>${buildSelect(options.progress, r.progress)}</td>
+          <td><input class="inline-input" type="date" data-field="due" value="${r.due ? String(r.due).slice(0, 10) : ''}" /></td>
+          <td class="title-cell editing-remark"><textarea class="inline-input inline-textarea" data-field="remark" rows="2">${escapeHtml(r.remark || '')}</textarea></td>
+          <td><div class="row-actions"><button class="btn primary" data-act="save" data-id="${r.id}">保存</button><button class="btn" data-act="cancel" data-id="${r.id}">取消</button></div></td>
+        `;
+        tr.querySelectorAll('textarea.inline-textarea').forEach(autoGrow);
+      }
+    } else if (narrow) {
+      // 手机折叠态：整行只留「时间/类型 + 工作内容」两列铺满屏幕，其余列收进展开详情
+      const expanded = expandedIds.has(r.id);
+      tr.classList.add('m-row');
       tr.innerHTML = `
-        <td><input type="checkbox" class="row-check" data-id="${r.id}" ${selectedIds.has(r.id) ? 'checked' : ''} /></td>
-        ${timeCells}
-        <td class="title-cell editing-title"><textarea class="inline-input inline-textarea" data-field="title" rows="3">${escapeHtml(r.title)}</textarea>${renderSubtasksEdit(r)}</td>
-        <td>${buildSelect(options.priority, r.priority)}</td>
-        <td>${buildSelect(options.progress, r.progress)}</td>
-        <td><input class="inline-input" type="date" data-field="due" value="${r.due ? String(r.due).slice(0, 10) : ''}" /></td>
-        <td class="title-cell editing-remark"><textarea class="inline-input inline-textarea" data-field="remark" rows="2">${escapeHtml(r.remark || '')}</textarea></td>
-        <td><div class="row-actions"><button class="btn primary" data-act="save" data-id="${r.id}">保存</button><button class="btn" data-act="cancel" data-id="${r.id}">取消</button></div></td>
+        <td class="m-hide"><input type="checkbox" class="row-check" data-id="${r.id}" ${selectedIds.has(r.id) ? 'checked' : ''} /></td>
+        <td class="date-cell">${fmt(r.created)}<div class="cat-in-date">${escapeHtml(r.category || '')}</div></td>
+        <td class="title-cell">
+          <div class="title-text">${r.src === 'mobile' ? '<span class="src-mobile" title="来自手机录入">📱</span>' : ''}${escapeHtml(r.title)}</div>
+          ${renderSubtasksView(r)}
+          <div class="m-titlebar"><button class="m-toggle" data-mtoggle="${r.id}">${expanded ? '▾ 收起' : '▸ 详情'}</button></div>
+        </td>
+        <td class="m-hide"><span class="tag ${priorityClass(r.priority)}">${escapeHtml(r.priority)}</span></td>
+        <td class="m-hide">${escapeHtml(r.progress)}</td>
+        <td class="m-hide">${fmt(r.due)}</td>
+        <td class="m-hide remark-cell">${escapeHtml(r.remark || '')}</td>
+        <td class="m-hide"><div class="row-actions">${rowActionButtons(r)}</div></td>
       `;
-      tr.querySelectorAll('textarea.inline-textarea').forEach(autoGrow);
     } else {
-      const timeCells = narrow
-        ? `<td class="date-cell">${fmt(r.created)}<div class="cat-in-date">${escapeHtml(r.category || '')}</div></td>`
-        : `<td>${fmt(r.created)}</td><td>${escapeHtml(r.category || '')}</td>`;
       tr.innerHTML = `
         <td><input type="checkbox" class="row-check" data-id="${r.id}" ${selectedIds.has(r.id) ? 'checked' : ''} /></td>
-        ${timeCells}
+        <td>${fmt(r.created)}</td><td>${escapeHtml(r.category || '')}</td>
         <td class="title-cell">
           <div class="title-text">${r.src === 'mobile' ? '<span class="src-mobile" title="来自手机录入">📱</span>' : ''}${escapeHtml(r.title)}</div>
           ${renderSubtasksView(r)}
@@ -2091,10 +2129,25 @@ function render() {
         <td>${escapeHtml(r.progress)}</td>
         <td>${fmt(r.due)}</td>
         <td class="remark-cell">${escapeHtml(r.remark || '')}</td>
-        <td><div class="row-actions"><button data-act="edit" data-id="${r.id}">编辑</button><button data-act="copy" data-id="${r.id}">复制</button>${r.progress !== STATUS_DONE ? `<button data-act="done" data-id="${r.id}">完成</button>` : ''}<button data-act="del" data-id="${r.id}" class="btn danger" style="border:none;">删除</button></div></td>
+        <td><div class="row-actions">${rowActionButtons(r)}</div></td>
       `;
     }
     tbody.appendChild(tr);
+
+    // 手机：展开态在该条下面插一行只读详情（可同时展开多条）
+    if (narrow && r.id !== editingId && expandedIds.has(r.id)) {
+      const dtr = document.createElement('tr');
+      dtr.className = 'm-detail';
+      dtr.innerHTML = `<td colspan="8"><div class="m-detail-grid">
+        <div class="m-detail-row"><span class="m-detail-k">紧急程度</span><span class="tag ${priorityClass(r.priority)}">${escapeHtml(r.priority)}</span></div>
+        <div class="m-detail-row"><span class="m-detail-k">进度</span><span class="m-detail-v">${escapeHtml(r.progress)}</span></div>
+        <div class="m-detail-row"><span class="m-detail-k">完成时限</span><span class="m-detail-v">${fmt(r.due) || '—'}</span></div>
+        <div class="m-detail-row"><span class="m-detail-k">备注</span><span class="m-detail-v">${escapeHtml(r.remark || '') || '—'}</span></div>
+        ${(r.attachments && r.attachments.length) ? `<div class="m-detail-row"><span class="m-detail-k">附件</span><span class="m-detail-v">${renderAttachmentsView(r)}</span></div>` : ''}
+        <div class="m-detail-actions row-actions">${rowActionButtons(r)}</div>
+      </div></td>`;
+      tbody.appendChild(dtr);
+    }
   });
 
   updateBatchBar();
@@ -2189,6 +2242,8 @@ tbody.addEventListener('click', e => {
 
   const toggle = e.target.closest('[data-toggle]');
   if (toggle) { document.getElementById(toggle.dataset.toggle).classList.toggle('open'); return; }
+  const mt = e.target.closest('[data-mtoggle]');
+  if (mt) { const id = mt.dataset.mtoggle; if (expandedIds.has(id)) expandedIds.delete(id); else expandedIds.add(id); render(); return; }
   const cb = e.target.closest('input[type="checkbox"][data-stid]');
   if (cb) {
     const rec = records.find(r => r.id === cb.dataset.rid);

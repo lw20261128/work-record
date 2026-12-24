@@ -205,6 +205,14 @@ td.editing-remark { min-width: 200px; white-space: normal; }
 .reminder-actions { display: flex; gap: 6px; }
 .reminder-actions button { padding: 2px 6px; font-size: 12px; border-radius: 4px; border: 1px solid #d0d5dd; background: #fff; cursor: pointer; }
 
+/* 表头「录入时间/类型」的电脑默认（手机窄屏在下面的 @media 里覆盖：表头缩为
+   「时间/类型」、首列约 85px）。这些默认必须放在 @media 之前，否则同名的
+   手机规则会因源码顺序在后而被这里覆盖，导致手机上看着没变化。 */
+.th-narrow-only { display: none; }
+.th-time { width: 110px; }
+.th-time-full { display: inline; }
+.th-time-short { display: none; }
+
 /* ================= 移动端适配 ================= */
 @media (max-width: 640px) {
   .topbar h1 { font-size: 16px; }
@@ -219,26 +227,42 @@ td.editing-remark { min-width: 200px; white-space: normal; }
   .cal-btn { padding: 4px 10px; font-size: 12px; }
   .quick-add { padding: 8px 10px; }
   
-  /* 手机窄屏：录入时间与工作类型合并成一格两行（表头缩为「时间/类型」、
-     首列宽约 85px）；工作内容列固定 280px，
-     紧急程度、进度等其余列照旧横向滑动查看 */
-  table { min-width: 980px; }
-  td.title-cell { min-width: 280px; max-width: 280px; }
+  /* 手机折叠卡片：整行只留「时间/类型 + 工作内容」两列，铺满屏幕、不横滑。
+     其余列（紧急/进度/时限/备注/操作/勾选）由 .m-hide 隐藏，收进展开详情。 */
+  table { min-width: 0; width: 100%; }
+  th.m-hide, td.m-hide { display: none; }
+  td.title-cell { min-width: 0; max-width: none; width: auto; }
   .th-category { display: none; }
   .th-narrow-only { display: inline; }
   .th-time { width: 85px; }
   .th-time-full { display: none; }
   .th-time-short { display: inline; }
-  .date-cell { white-space: nowrap; }
+  .date-cell { white-space: nowrap; width: 85px; vertical-align: top; }
   .cat-in-date { margin-top: 4px; font-size: 12px; color: #475467; }
   .cat-in-date-edit { margin-top: 6px; }
   .cat-in-date-edit select { width: 100%; }
-}
 
-.th-narrow-only { display: none; }
-.th-time { width: 110px; }
-.th-time-full { display: inline; }
-.th-time-short { display: none; }
+  /* 折叠态：子任务按钮在展开箭头前 */
+  .m-titlebar { margin-top: 8px; }
+  .m-toggle {
+    border: 1px solid #d0d5dd; background: #fff; border-radius: 6px;
+    padding: 3px 10px; font-size: 12px; color: #2f6feb; cursor: pointer;
+  }
+  .m-toggle:hover { background: #f2f4f7; }
+
+  /* 展开态：只读详情行 */
+  tr.m-detail > td { background: #f9fafb; border-right: none; padding-top: 10px; padding-bottom: 12px; }
+  .m-detail-grid { display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: #475467; }
+  .m-detail-row { display: flex; gap: 8px; align-items: flex-start; }
+  .m-detail-k { flex: none; width: 60px; color: #98a2b3; }
+  .m-detail-v { white-space: pre-wrap; word-break: break-word; }
+  .m-detail-actions { margin-top: 2px; }
+
+  /* 手机编辑态：可改字段竖排在「工作内容」格里，不让表格横向变宽 */
+  .m-edit-fields { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+  .m-edit-fields label { display: block; font-size: 12px; color: #475467; }
+  .m-edit-fields select, .m-edit-fields input, .m-edit-fields textarea { width: 100%; margin-top: 4px; }
+}
 
 /* 手机录入来源标记（📱） */
 .src-mobile { margin-right: 4px; font-size: 13px; }
