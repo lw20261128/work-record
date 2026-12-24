@@ -219,10 +219,10 @@ td.editing-remark { min-width: 200px; white-space: normal; }
   .cal-btn { padding: 4px 10px; font-size: 12px; }
   .quick-add { padding: 8px 10px; }
   
-  /* 手机窄屏：录入时间与工作类型合并成一格两行；工作内容拉宽（≈ 原内容列 + 紧急列 + 进度列），
-     紧急程度与进度被推到屏幕右侧，左滑查看 */
-  table { min-width: 1080px; }
-  td.title-cell { min-width: 370px; max-width: 480px; }
+  /* 手机窄屏：录入时间与工作类型合并成一格两行；工作内容列固定 240px，
+     紧急程度、进度等其余列照旧横向滑动查看 */
+  table { min-width: 960px; }
+  td.title-cell { min-width: 240px; max-width: 240px; }
   .th-category { display: none; }
   .th-narrow-only { display: inline; }
   .date-cell { white-space: nowrap; }
