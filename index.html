@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>工作记录表</title>
-  <link rel="stylesheet" href="style.css?v=20261224f">
-  <script src="xlsx.full.min.js?v=20261224f"></script>
+  <link rel="stylesheet" href="style.css?v=20261225c">
+  <script src="xlsx.full.min.js?v=20261225c"></script>
   <script>
     if (typeof XLSX === 'undefined') {
       var _xlsxScript = document.createElement('script');
@@ -182,7 +182,7 @@
           <p style="font-size:12px; color:#666; margin-bottom:10px;">填入 DeepSeek API Key（<code>sk-</code>开头）。</p>
           <input type="password" id="apiKeyInput" placeholder="sk-..." style="width:100%; padding:8px; border:1px solid #ccc; border-radius:6px; margin-bottom:10px;" />
           <button id="btnSaveApiKey" class="btn primary" style="width:100%;">保存 API Key</button>
-          <p style="font-size:11px; color:#d92d20; margin-top:10px; line-height:1.7;">Key 只保存在本机浏览器里，不会上传。建议只填在本地打开的版本；在线版（github.io）是公开网址，借人用或换电脑前请把输入框清空再点保存（等于清除）。不要把 Key 写进任何源码文件。</p>
+          <p style="font-size:11px; color:#d92d20; margin-top:10px; line-height:1.7;">Key 会用主密码加密后随云端同步上传（Gitee 私有仓库里只见密文），换设备连上同步就不用再填；但「主密码泄露 + 仓库权限被拿到」等于 Key 暴露，请把主密码设强。不要把 Key 明文写进任何源码文件。</p>
           <hr style="border:none; border-top:1px solid #eee; margin:14px 0;">
           <label style="display:block; font-size:13px; margin-bottom:6px;">不外发的人名 / 单位（一行一个，可顿号或逗号分隔）
             <textarea id="redactNamesInput" rows="3" style="width:100%; margin-top:4px; padding:8px; border:1px solid #ccc; border-radius:6px; font-family:inherit;" placeholder="张三&#10;李四&#10;某某银行某某支行"></textarea>
@@ -192,6 +192,12 @@
           <hr style="border:none; border-top:1px solid #eee; margin:14px 0;">
           <label style="display:block; font-size:13px; margin-bottom:10px;">文字改写风格（点「✨ AI 解析」时，按这里的风格改写工作内容）：
             <textarea id="promptPolish" rows="3" style="width:100%; margin-top:4px; padding:8px; border:1px solid #ccc; border-radius:6px;"></textarea>
+          </label>
+          <label style="display:block; font-size:13px; margin-bottom:10px;">子任务拆解风格（点「✨ AI 解析」时，按这里的规则把原文拆成子任务；只调拆分粗细与口吻，默认只拆原文写出的步骤）：
+            <textarea id="promptSubtask" rows="3" style="width:100%; margin-top:4px; padding:8px; border:1px solid #ccc; border-radius:6px;"></textarea>
+          </label>
+          <label style="display:block; font-size:13px; margin-bottom:10px;">备注整理风格（仅在备注为空时使用）：
+            <textarea id="promptRemark" rows="3" style="width:100%; margin-top:4px; padding:8px; border:1px solid #ccc; border-radius:6px;"></textarea>
           </label>
           <label style="display:block; font-size:13px; margin-bottom:10px;">个人汇报范文库（养成系）：
             <textarea id="promptCorpus" rows="3" style="width:100%; margin-top:4px; padding:8px; border:1px solid #ccc; border-radius:6px;"></textarea>
@@ -226,7 +232,7 @@
             <button id="btnGiteeSyncNow" class="btn" style="display:none;">🔄 立即同步</button>
             <button id="btnGiteeDisconnect" class="btn" style="display:none;">断开云端同步</button>
             <button id="btnSyncBackup" class="btn" style="display:none;">⬇️ 下载合并前备份</button>
-            <p style="font-size:11px; color:#666; margin:0; line-height:1.6;">说明：云端只存「待办记录 + 三个选项列表」，上传前用主密码加密（AES-256-GCM），Gitee 上只能看到密文；脱敏名单、提示词、API Key 都不上传。主密码默认不写进硬盘，只在本次标签页打开期间记着：按 F5 刷新不用再输，关掉浏览器/标签页或新开标签页后要再输一次；勾选上面的「记住主密码」，才会把它存到这台设备（本设备下次打开不用再输，断开同步或取消勾选即清除）。</p>
+            <p style="font-size:11px; color:#666; margin:0; line-height:1.6;">说明：云端存「待办记录 + 三个选项列表 + 五个提示词 + 脱敏名单 + API Key」，上传前整体用主密码加密（AES-256-GCM），Gitee 上只能看到密文。提示词/名单/Key 以「最近保存的一端为准」合并。主密码默认不写进硬盘，只在本次标签页打开期间记着：按 F5 刷新不用再输，关掉浏览器/标签页或新开标签页后要再输一次；勾选上面的「记住主密码」，才会把它存到这台设备（本设备下次打开不用再输，断开同步或取消勾选即清除）。</p>
           </div>
         </div>
 
@@ -329,6 +335,6 @@
     </div>
     <div id="toast" class="toast"></div>
   </div>
-  <script src="app.js?v=20261224f"></script>
+  <script src="app.js?v=20261225c"></script>
 </body>
 </html>

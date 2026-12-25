@@ -20,7 +20,9 @@ const PRIORITY_CLASS = { '紧急': 'urgent', '一般': 'normal', '长期': 'long
 const DEFAULT_PROMPTS = {
   polish: "你是一个职场助理。请把下面这段口语化的工作记录，润色成正式的、书面化的工作汇报语言，保持原意，直接输出润色后的文字，不要任何多余的解释：\n\n",
   summary: "你是一个专业的职场汇报助手。请根据以下按类型分组的数据，写一份月度总结。格式如下：\n【X月 工作分类汇报】\n1. [工作类型]\n* [核心成果]：...\n* [遗留问题]：...\n【下一步计划】\n* ...\n直接输出结果不要废话。数据：\n",
-  corpus: ""
+  corpus: "",
+  subtask: "只把原文里明确写出的步骤、环节或子项拆成子任务，不要补充原文没有的步骤，也不要漏掉已列出的项。每一项压成一句简短的话，用动词开头（如「导出明细」「核对金额」「提交审批」），不加序号、句末不加标点。原文没列出步骤时，就返回空，不要硬凑。",
+  remark: "当备注是空的、需要用原文补充时：把原文里除工作内容、日期之外的补充信息（如渠道/平台、单据号、对接人、金额口径、待确认或待跟进事项）用一到两句话简明写出；不要重复工作内容里已经写过的部分；若原文没有这类补充信息，就留空。"
 };
 
 const DEFAULT_OPTIONS = {
@@ -223,7 +225,7 @@ function buildFilePayload() {
     format: FILE_FORMAT_VERSION,
     savedAt: new Date().toISOString(),
     options: options,
-    prompts: { polish: getPrompt('polish'), corpus: getPrompt('corpus'), summary: getPrompt('summary') },
+    prompts: { polish: getPrompt('polish'), corpus: getPrompt('corpus'), summary: getPrompt('summary'), subtask: getPrompt('subtask'), remark: getPrompt('remark') },
     redactNames: localStorage.getItem(REDACT_KEY) || '',
     records: records
   };
@@ -243,12 +245,12 @@ async function saveToFile() {
   }
 }
 
-// 数据文件里的设置（三项列表 / 三个提示词 / 不外发名单）回填到内存与浏览器缓存
+// 数据文件里的设置（三项列表 / 五个提示词 / 不外发名单）回填到内存与浏览器缓存
 function applySettingsFromFile(data) {
   let changed = false;
   if (data.options) { options = normalizeOptionsLike(data.options); saveOptions(options); changed = true; }
   if (data.prompts) {
-    ['polish', 'corpus', 'summary'].forEach(k => {
+    ['polish', 'corpus', 'summary', 'subtask', 'remark'].forEach(k => {
       if (typeof data.prompts[k] === 'string') { savePrompt(k, data.prompts[k]); changed = true; }
     });
   }
@@ -427,9 +429,17 @@ async function decryptCloudEnvelope(env, password) {
   return JSON.parse(new TextDecoder().decode(plainBuf));
 }
 
-// 云端只存：待办记录 + 三个选项列表 + 删除墓碑；脱敏名单、提示词、API Key 都不上云
+// 云端存：待办记录 + 三个选项列表 + 删除墓碑 + 提示词/脱敏名单/API Key（整体 AES 加密，Gitee 上只见密文）
 function buildCloudPayload() {
-  return { schemaVersion: GITEE_SCHEMA_VERSION, savedAt: new Date().toISOString(), options: options, records: records, deleted: readTombstones() };
+  return {
+    schemaVersion: GITEE_SCHEMA_VERSION,
+    savedAt: new Date().toISOString(),
+    settingsUpdatedAt: Number(localStorage.getItem(SETTINGS_TS_KEY) || 0),
+    options: options, records: records, deleted: readTombstones(),
+    prompts: { polish: getPrompt('polish'), corpus: getPrompt('corpus'), summary: getPrompt('summary'), subtask: getPrompt('subtask'), remark: getPrompt('remark') },
+    redactNames: localStorage.getItem(REDACT_KEY) || '',
+    apiKey: localStorage.getItem(API_KEY_STORAGE) || ''
+  };
 }
 
 function mergeCloudOptions(cloudOpts) {
@@ -528,12 +538,30 @@ function applyCloudPayload(payload) {
   records = mergeRecordLists(localLive, cloudLive);
   let optionsChanged = false;
   if (p.options && typeof p.options === 'object') optionsChanged = mergeCloudOptions(p.options);
+  // 设置（提示词 / 脱敏名单 / API Key）：以「最近保存的一端为准」——云端设置更新时间更新才回填本机
+  let settingsChanged = false;
+  const cloudSettingsAt = Number(p.settingsUpdatedAt || 0);
+  const localSettingsAt = Number(localStorage.getItem(SETTINGS_TS_KEY) || 0);
+  if (cloudSettingsAt > localSettingsAt + 500) {
+    if (p.prompts && typeof p.prompts === 'object') {
+      ['polish', 'corpus', 'summary', 'subtask', 'remark'].forEach(k => {
+        if (typeof p.prompts[k] === 'string') savePrompt(k, p.prompts[k]);
+      });
+    }
+    if (typeof p.redactNames === 'string') setRedactNames(p.redactNames);
+    if (typeof p.apiKey === 'string') {
+      if (p.apiKey) localStorage.setItem(API_KEY_STORAGE, p.apiKey);
+      else localStorage.removeItem(API_KEY_STORAGE);
+    }
+    localStorage.setItem(SETTINGS_TS_KEY, String(cloudSettingsAt));
+    settingsChanged = true;
+  }
   const beforeIds = new Set(localBefore.map(r => r.id));
   const afterIds = new Set(records.map(r => r.id));
   let added = 0, removed = 0;
   records.forEach(r => { if (!beforeIds.has(r.id)) added++; });
   localBefore.forEach(r => { if (!afterIds.has(r.id)) removed++; });
-  return { added, removed, conflicts, optionsChanged, cloudCount: cloudLive.length };
+  return { added, removed, conflicts, optionsChanged, settingsChanged, cloudCount: cloudLive.length };
 }
 
 function persistRecordsLocalOnly() {
@@ -662,7 +690,7 @@ async function giteePushOnce(attempt) {
     if (!env || !env.cipher) throw new Error('云端已有内容但不是本工具写入的加密格式，为了不覆盖它，本次没有上传');
     const payload = await decryptCloudEnvelope(env, giteePassword);
     const r = applyCloudPayload(payload);
-    if (r.added || r.optionsChanged) {
+    if (r.added || r.optionsChanged || r.settingsChanged) {
       persistRecordsLocalOnly();
       saveToFile();
       refreshOptionSelects(); renderCalendar(); render();
@@ -1568,6 +1596,46 @@ async function openLocalAttachment(fileName) {
 const AI_TIMEOUT_MS = 60000;
 let polishOriginalText = null;
 
+// 把「下周五 / 月底前」这类相对说法换算成具体日期（基准=录入当天）。返回 YYYY-MM-DD 或 null
+const DUE_WEEKDAY = { '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '日': 7, '天': 7, '1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '7': 7 };
+function localDueFromText(text, base) {
+  const s = String(text || '');
+  const b = base || new Date();
+  const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const lastDay = (y, m0) => new Date(y, m0 + 1, 0);   // m0: 0 起月份
+  // 下个月月底前 / 下月月底 → 下个月最后一天（写在「月底」前面，「下个月月底」不含连着的「下个月底」）
+  if (/下个?月/.test(s) && /底|末/.test(s)) return ymd(lastDay(b.getFullYear(), b.getMonth() + 1));
+  // 月底前 / 本月底前 / 这个月底前 → 录入当月最后一天
+  if (/月底|月末/.test(s)) return ymd(lastDay(b.getFullYear(), b.getMonth()));
+  // 下周五 / 下个星期三 / 下礼拜5 → 下一周的同一天（按周一为一周起点）
+  const nextWd = s.match(/下(?:个)?(?:周|星期|礼拜)\s*([一二三四五六日天1-7])/);
+  if (nextWd && DUE_WEEKDAY[nextWd[1]]) return ymd(nextIsoWeekWeekday(b, DUE_WEEKDAY[nextWd[1]]));
+  // 本周五 / 这周五 → 本 ISO 周的同一天；这天已经过了就顺延到下周同一天
+  const thisWd = s.match(/(?:本|这|这个)(?:周|星期|礼拜)\s*([一二三四五六日天1-7])/);
+  if (thisWd && DUE_WEEKDAY[thisWd[1]]) {
+    const today = new Date(b.getFullYear(), b.getMonth(), b.getDate());
+    const target = thisIsoWeekWeekday(b, DUE_WEEKDAY[thisWd[1]]);
+    return ymd(target < today ? nextIsoWeekWeekday(b, DUE_WEEKDAY[thisWd[1]]) : target);
+  }
+  return null;
+}
+function isoWeekMonday(base) {
+  const d = new Date(base.getFullYear(), base.getMonth(), base.getDate());
+  const iso = d.getDay() === 0 ? 7 : d.getDay();   // JS: 0=周日 … 6=周六
+  const monday = new Date(d); monday.setDate(d.getDate() - (iso - 1));
+  return monday;
+}
+function thisIsoWeekWeekday(base, isoWeekday) {   // isoWeekday: 1=周一 … 7=周日
+  const target = isoWeekMonday(base);
+  target.setDate(target.getDate() + (isoWeekday - 1));
+  return target;
+}
+function nextIsoWeekWeekday(base, isoWeekday) {
+  const target = isoWeekMonday(base);
+  target.setDate(target.getDate() + 7 + (isoWeekday - 1));
+  return target;
+}
+
 /* ---------- 本地脱敏：发出去之前把号码与人名换成代号 ---------- */
 function redactText(text) {
   const map = new Map();
@@ -1700,16 +1768,20 @@ document.getElementById('btnAiParseForm').addEventListener('click', async () => 
   const availableCategories = options.category.join('、');
   const r = redactText(raw);
   const styleHint = getPrompt('polish').trim();
+  const styleHintSub = getPrompt('subtask').trim();
+  const styleHintRemark = getPrompt('remark').trim();
   const prompt = `你是工作记录整理助手。请从下面这段口语化文字里提取信息，只返回 JSON 对象（不要 markdown 代码块、不要任何解释文字）：
 {
   "title": "把这段文字改写成正式的书面工作记录，保持原意；不得丢掉日期、单据号、金额、渠道名、人名；[[N1]]、[[P1]] 这类代号必须原样保留，不要翻译、不要改写",
   "category": "只能从这些工作类型里选一个最匹配的：${availableCategories}",
   "priority": "只能是「紧急」或「一般」。只有原文出现紧急、抓紧、着急、催、马上、立刻、今天就办这类字样才填「紧急」，其余一律填「一般」",
-  "due": "只填原文明确写出的具体年月日，格式 YYYY-MM-DD（例如 2025-12-24、12月24日→2025-12-24）；原文没写、或只是「下周三 / 月底前 / 尽快 / 过两天」这类模糊说法，一律填 null",
-  "remark": "原文里除了工作内容和日期以外的补充说明；没有就填空字符串",
-  "subtasks": ["原文明确列出的步骤、环节或子项，每项压成一句短话；没有列出就返回空数组"]
+  "due": "只填原文明确写出的具体年月日，格式 YYYY-MM-DD（例如 2025-12-24、12月24日→2025-12-24）；「下周几（下周三 / 下周五等）/ 本周几 / 月底前」这类说法程序会在本地换算，你这里也填 null；其它模糊说法（尽快 / 过两天 / 下周内）一律填 null",
+  "remark": "把原文里除工作内容以外的补充信息整理到这里；没有就填空字符串（具体写法见【备注整理风格】）",
+  "subtasks": ["把原文里写出的步骤拆成子任务；没有就返回空数组（拆分粗细与口吻见【子任务拆解风格】）"]
 }
 ${styleHint ? `\n【文字改写风格参考（只用于 title 字段的风格，不影响 JSON 结构，仍必须只返回 JSON）】\n${styleHint}\n` : ''}
+${styleHintSub ? `\n【子任务拆解风格（只用于 subtasks 字段，不影响 JSON 结构，仍必须只返回 JSON）】\n${styleHintSub}\n` : ''}
+${styleHintRemark ? `\n【备注整理风格（只用于 remark 字段，且只在备注为空时才采用，不影响 JSON 结构）】\n${styleHintRemark}\n` : ''}
 待整理文字：
 ${r.text}`;
 
@@ -1723,8 +1795,11 @@ ${r.text}`;
     const wanted = String(data.priority || '').includes('紧急') ? '紧急' : '一般';
     document.getElementById('fPriority').value = options.priority.includes(wanted) ? wanted : firstOf(options.priority);
 
+    const localDue = localDueFromText(raw);
     const dueVal = String(data.due || '').trim();
-    if (/^\d{4}-\d{2}-\d{2}$/.test(dueVal) && !isNaN(new Date(dueVal + 'T00:00:00'))) {
+    if (localDue) {
+      document.getElementById('fDue').value = localDue;
+    } else if (/^\d{4}-\d{2}-\d{2}$/.test(dueVal) && !isNaN(new Date(dueVal + 'T00:00:00'))) {
       document.getElementById('fDue').value = dueVal;
     }
 
@@ -2528,6 +2603,8 @@ function renderManageTabs() {
     document.getElementById('apiKeyInput').value = localStorage.getItem(API_KEY_STORAGE) || '';
     document.getElementById('redactNamesInput').value = localStorage.getItem(REDACT_KEY) || '';
     document.getElementById('promptPolish').value = getPrompt('polish');
+    document.getElementById('promptSubtask').value = getPrompt('subtask');
+    document.getElementById('promptRemark').value = getPrompt('remark');
     document.getElementById('promptCorpus').value = getPrompt('corpus');
     document.getElementById('promptSummary').value = getPrompt('summary');
   }
@@ -2539,21 +2616,27 @@ document.getElementById('manageTabs').addEventListener('click', e => {
 
 document.getElementById('btnSaveApiKey').onclick = () => {
   const key = document.getElementById('apiKeyInput').value.trim();
-  if (key) { localStorage.setItem(API_KEY_STORAGE, key); showToast('API Key 已保存（只在本机浏览器里）', 'info', 2500); }
+  if (key) { localStorage.setItem(API_KEY_STORAGE, key); showToast('API Key 已保存', 'info', 2500); }
   else { localStorage.removeItem(API_KEY_STORAGE); showToast('API Key 已清除', 'info', 2500); }
+  markSettingsSaved();       // 让「最近保存为准」的云端合并能把这次改动带上云
+  scheduleCloudPush();
 };
 document.getElementById('btnSavePrompts').onclick = () => {
   savePrompt('polish', document.getElementById('promptPolish').value.trim());
+  savePrompt('subtask', document.getElementById('promptSubtask').value.trim());
+  savePrompt('remark', document.getElementById('promptRemark').value.trim());
   savePrompt('corpus', document.getElementById('promptCorpus').value.trim());
   savePrompt('summary', document.getElementById('promptSummary').value.trim());
   markSettingsSaved();
   if (fileHandle) saveToFile().catch(() => {});
+  scheduleCloudPush();
   showToast('提示词已保存', 'info', 2500);
 };
 document.getElementById('btnSaveRedactNames').onclick = () => {
   setRedactNames(document.getElementById('redactNamesInput').value);
   markSettingsSaved();
   if (fileHandle) saveToFile().catch(() => {});
+  scheduleCloudPush();
   showToast('不外发名单已保存，下次 AI 解析/月报就按这个名单遮人名。', 'info', 3500);
 };
 
